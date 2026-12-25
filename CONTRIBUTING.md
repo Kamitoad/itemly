@@ -2,6 +2,8 @@
 
 Thank you for your interest in Itemly.
 
+See the [project plan](docs/PROJECT-PLAN.md) for priorities and the [workflow](WORKFLOW.md) for issue preparation, review and acceptance.
+
 ## Local setup
 
 ```sh
