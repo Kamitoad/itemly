@@ -1,0 +1,26 @@
+## Issue and change
+
+<!-- Add “Refs #N” for each relevant issue. -->
+
+<!-- State the outcome and scope. Use a closing keyword only if all required checks are satisfied by merge. -->
+
+## Evidence against the original issue
+
+<!-- One row per mandatory ID. Include the commit or build and relevant environment.
+Keep automated, browser, APK and physical-device evidence distinct.
+Use Passed, Failed or Unverified. Never include private data or secrets. -->
+
+| ID or check | Target and check | Result | Evidence |
+| --- | --- | --- | --- |
+| A1 | | Unverified | |
+| Type checks and tests | `pnpm check` | Unverified | |
+| Production build | `pnpm build` | Unverified | |
+
+## Assumptions, gaps and follow-up
+
+<!-- State what is unverified, what remains blocked and who owns the next step. -->
+
+## Human review and delivery
+
+<!-- Identify critical paths and rollback for data, privacy or migration changes.
+Separate merge, signed build, installation and release. Include only applicable steps. -->

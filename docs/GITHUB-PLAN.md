@@ -1,0 +1,33 @@
+# GitHub work map
+
+**2026-12-25 · Planning review.** The December proposal has been applied to the [issue tracker](https://github.com/Kamitoad/itemly/issues). Use the [project plan](PROJECT-PLAN.md) for product decisions and GitHub for current scope, status, blockers and evidence. The [backlog review](BACKLOG-REVIEW.md) preserves the original 233 checks. New acceptance criteria live in their issues.
+
+## Find work by outcome
+
+| Goal | Work and evidence |
+| --- | --- |
+| [M1 · Android scan](https://github.com/Kamitoad/itemly/labels/goal%3A%20android-scan) | [#16](https://github.com/Kamitoad/itemly/issues/16) owns consent, retry and cost policy. Start with [#42](https://github.com/Kamitoad/itemly/issues/42) for a simulated draft. [#44](https://github.com/Kamitoad/itemly/issues/44) covers restricted access. [#48](https://github.com/Kamitoad/itemly/issues/48) requires both before a separately approved phone trial. |
+| M1 · Review and safe storage | [#24](https://github.com/Kamitoad/itemly/issues/24) and draft PR [#38](https://github.com/Kamitoad/itemly/pull/38) cover price corrections. [#43](https://github.com/Kamitoad/itemly/issues/43) covers adjustments, [#47](https://github.com/Kamitoad/itemly/issues/47) verifies the review journey and [#31](https://github.com/Kamitoad/itemly/issues/31) covers Back. Share one disposable-device run across [#12](https://github.com/Kamitoad/itemly/issues/12), [#13](https://github.com/Kamitoad/itemly/issues/13) and [#32](https://github.com/Kamitoad/itemly/issues/32). Record the result against each issue. |
+| [M2 · Categories](https://github.com/Kamitoad/itemly/labels/goal%3A%20categories) | [#10](https://github.com/Kamitoad/itemly/issues/10) owns the managed vocabulary, migration, unassigned queue and bulk assignment. [#46](https://github.com/Kamitoad/itemly/issues/46) adds editable suggestions after [#10](https://github.com/Kamitoad/itemly/issues/10). |
+| [M3 · Insights](https://github.com/Kamitoad/itemly/labels/goal%3A%20insights) | [#15](https://github.com/Kamitoad/itemly/issues/15) depends on [#10](https://github.com/Kamitoad/itemly/issues/10). Manual categories suffice to test the reporting rules. Automatic suggestions can be evaluated separately. |
+
+## Where split requirements live
+
+| Existing issue | Retained scope and linked work |
+| --- | --- |
+| [#1](https://github.com/Kamitoad/itemly/issues/1) | Import, manual addition, editing, cancellation, audit and persistence remain here. [#43](https://github.com/Kamitoad/itemly/issues/43) owns deposit and fee editing. [#47](https://github.com/Kamitoad/itemly/issues/47) supplies interaction evidence. |
+| [#11](https://github.com/Kamitoad/itemly/issues/11) | Keep home-server access controls independent of [#44](https://github.com/Kamitoad/itemly/issues/44). The latter belongs to [#16](https://github.com/Kamitoad/itemly/issues/16) and must not expose receipt history or backups. |
+| [#13](https://github.com/Kamitoad/itemly/issues/13) | Retain local recovery and all six safe Samsung backup checks. Final acceptance requires [#12](https://github.com/Kamitoad/itemly/issues/12) and validated web conversion in [#45](https://github.com/Kamitoad/itemly/issues/45). The M1 scan can proceed without conversion. [#5](https://github.com/Kamitoad/itemly/issues/5) remains web restore. |
+| [#27](https://github.com/Kamitoad/itemly/issues/27) | Keep shared infrastructure and evidence quality here. Use [#47](https://github.com/Kamitoad/itemly/issues/47) for import and correction tests, [#2](https://github.com/Kamitoad/itemly/issues/2) for trash interaction and [#6](https://github.com/Kamitoad/itemly/issues/6) for server outages. Reuse those issues to avoid duplicate tickets. |
+
+A goal label follows the relevant child when a broader ticket spans several workflows. [#1](https://github.com/Kamitoad/itemly/issues/1), [#11](https://github.com/Kamitoad/itemly/issues/11) and [#27](https://github.com/Kamitoad/itemly/issues/27) retain their original acceptance obligations. [#45](https://github.com/Kamitoad/itemly/issues/45) has no product goal or promised release date. [#2](https://github.com/Kamitoad/itemly/issues/2) and [#26](https://github.com/Kamitoad/itemly/issues/26) remain independent maintenance options. Review the PWA statement in PR [#40](https://github.com/Kamitoad/itemly/pull/40) against [#6](https://github.com/Kamitoad/itemly/issues/6) before accepting it.
+
+## Release records and deferred work
+
+Keep [#8](https://github.com/Kamitoad/itemly/issues/8) and [#21](https://github.com/Kamitoad/itemly/issues/21) as version indexes. Their milestones, checklists and prior evidence remain intact. Goal labels sequence personal use independently of release assignments and issue priority. For example, [#16](https://github.com/Kamitoad/itemly/issues/16) now has high priority while home-server restore keeps its existing release priority outside M1.
+
+The [18 deferred issues](BACKLOG-REVIEW.md#defer-until-the-related-need-arises-18) retain their requirements. [#18](https://github.com/Kamitoad/itemly/issues/18) depends on [#12](https://github.com/Kamitoad/itemly/issues/12) and [#17](https://github.com/Kamitoad/itemly/issues/17). Where only part of an issue is needed, use the specific evidence named in the issue body, such as manual recovery for future backup work. Keep local model comparisons in [#41](https://github.com/Kamitoad/itemly/issues/41) and optional cloud transfer in [#14](https://github.com/Kamitoad/itemly/issues/14). Price comparison remains an idea.
+
+## Review handoff
+
+Review the scope and dependencies with the owner before beginning AI architecture planning. The next conversation should read the [handoff](PROJECT-PLAN.md#handoff), [#16](https://github.com/Kamitoad/itemly/issues/16) and its children, including comments. Preserve pending evidence and use the [workflow](../WORKFLOW.md). After an approved merge, link the plan on the default branch from both version indexes.
