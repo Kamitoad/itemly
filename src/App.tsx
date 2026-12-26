@@ -46,7 +46,8 @@ export default function App() {
   const [file, setFile] = useState<File | null>(null);
   const [selectingImage, setSelectingImage] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
-  const fileSelectionId = useRef(0);
+  // A result belongs only to the capture that started it, even if the same screen reopens.
+  const captureVersion = useRef(0);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [draft, setDraft] = useState<ReceiptDraft>(() => createEmptyDraft());
   const [attachment, setAttachment] = useState<AttachmentToken | null>(null);
@@ -89,6 +90,12 @@ export default function App() {
 
   function navigate(next: Screen) {
     setNotice(null);
+    navigateKeepingNotice(next);
+  }
+
+  function navigateKeepingNotice(next: Screen) {
+    captureVersion.current += 1;
+    setSelectingImage(false);
     setScreen(next);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -96,10 +103,8 @@ export default function App() {
   function resetCapture() {
     setEditingReceipt(null);
     setFocusedItemId(null);
-    fileSelectionId.current += 1;
     if (previewUrl?.startsWith("blob:")) URL.revokeObjectURL(previewUrl);
     setFile(null);
-    setSelectingImage(false);
     setImageError(null);
     setPreviewUrl(null);
     setDraft(createEmptyDraft());
@@ -116,13 +121,13 @@ export default function App() {
       setImageError("Bitte wähle eine Bilddatei aus.");
       return;
     }
-    const selectionId = ++fileSelectionId.current;
+    const selectionId = ++captureVersion.current;
     setSelectingImage(true);
     setImageError(null);
     try {
       const prepared = await prepareReceiptImage(selected);
       const nextPreview = prepared?.imageUrl ?? URL.createObjectURL(selected);
-      if (selectionId !== fileSelectionId.current) {
+      if (selectionId !== captureVersion.current) {
         URL.revokeObjectURL(nextPreview);
         return;
       }
@@ -130,33 +135,37 @@ export default function App() {
       setPreviewUrl(nextPreview);
       setNotice(null);
     } catch (error) {
-      if (selectionId !== fileSelectionId.current) return;
+      if (selectionId !== captureVersion.current) return;
       setFile(null);
       setPreviewUrl(null);
       setImageError(error instanceof Error ? error.message : "Das Bonbild konnte nicht gelesen werden. Der JSON-Import ist ohne Bild möglich.");
     } finally {
-      if (selectionId === fileSelectionId.current) setSelectingImage(false);
+      if (selectionId === captureVersion.current) setSelectingImage(false);
     }
   }
 
   async function pickNativeImage(source: "camera" | "gallery") {
+    const selectionId = ++captureVersion.current;
     setSelectingImage(true);
     setImageError(null);
     try {
       const selected = await selectNativeImage(source);
-      if (selected) await chooseFile(selected);
+      if (selectionId === captureVersion.current && selected) await chooseFile(selected);
     } catch (error) {
+      if (selectionId !== captureVersion.current) return;
       setImageError(error instanceof Error ? error.message : "Das Bonbild konnte nicht ausgewählt werden.");
     } finally {
-      setSelectingImage(false);
+      if (selectionId === captureVersion.current) setSelectingImage(false);
     }
   }
 
   async function analyze() {
     if (!file) return;
     navigate("extracting");
+    const version = captureVersion.current;
     try {
       const result = await extractReceipt(file);
+      if (version !== captureVersion.current) return;
       setDraft(applyCurrencyPreference(result.draft, lastCurrency));
       setAttachment(result.attachment);
       setExtractionId(result.extraction.id);
@@ -172,13 +181,22 @@ export default function App() {
       }
       navigateKeepingNotice("review");
     } catch (error) {
+      if (version !== captureVersion.current) return;
       setNotice({ tone: "error", message: error instanceof Error ? error.message : "Die Analyse ist fehlgeschlagen." });
-      setScreen("capture");
+      navigateKeepingNotice("capture");
     }
   }
 
   async function importFromChatGpt(content: string) {
-    const result = await importChatGptReceipt(content, file);
+    const version = ++captureVersion.current;
+    let result;
+    try {
+      result = await importChatGptReceipt(content, file);
+    } catch (error) {
+      if (version !== captureVersion.current) return;
+      throw error;
+    }
+    if (version !== captureVersion.current) return;
     setDraft(applyCurrencyPreference(result.draft, lastCurrency));
     setAttachment(result.attachment);
     setExtractionId(result.extraction.id);
@@ -187,11 +205,6 @@ export default function App() {
       ? { tone: "warning", message: "Dieses Bonbild wurde bereits gespeichert. Prüfe den importierten Entwurf, bevor du fortfährst." }
       : { tone: "success", message: "ChatGPT-JSON wurde geprüft und übernommen. Bitte kontrolliere jetzt alle Angaben." });
     navigateKeepingNotice("review");
-  }
-
-  function navigateKeepingNotice(next: Screen) {
-    setScreen(next);
-    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function startManual() {
