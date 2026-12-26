@@ -1,4 +1,6 @@
-# Receipt Tracker contributor guide
+# Itemly contributor guide
+
+For planning, implementation or review, follow [WORKFLOW.md](WORKFLOW.md). Read the [project plan](docs/PROJECT-PLAN.md) for priorities. Check the current issue and its comments for the agreed scope.
 
 - Keep the UI German, mobile-first and usable without an AI API key.
 - Write all project documentation and project-management artifacts in English, including issues, roadmaps, milestones, labels, pull requests, changelogs, release notes and commit messages. This does not change the German UI requirement.
