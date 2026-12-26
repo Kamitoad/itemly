@@ -2,7 +2,7 @@
 
 **Decision, 2026-12-25** — Keep the codebase, Git history and existing evidence. Reorganize planning and acceptance first. Refactor a component when a specific user workflow or verified defect warrants it.
 
-**Current focus** — Review the Android-first priorities, [issue map](GITHUB-PLAN.md) and [acceptance workflow](../WORKFLOW.md) with the owner. The next phase is AI integration architecture planning after that review. The first implementation candidate is [a simulated Android scan](https://github.com/Kamitoad/itemly/issues/42). No service, paid calls, release or APK distribution are authorized.
+**Current focus** — [Phase A](#phase-a--stabilize-capture-and-receipt-data) starts with [protecting the active receipt](https://github.com/Kamitoad/itemly/issues/50). The simulated Android scan follows in Phase B. Phase C requires an owner decision and separate approval for live use. See the [handoff](#handoff).
 
 ## 1. Set the product boundary
 
@@ -31,15 +31,42 @@ Test with synthetic fixtures first. Cover zero calls without consent, one valid 
 
 ## 2. Track the work
 
-The [original audit](BACKLOG-REVIEW.md) covers 33 open issues and 233 numbered checks at [538b70e](https://github.com/Kamitoad/itemly/commit/538b70e94dc88b90685e495fbfd630021ec9f3ae). Seven additions ([#42](https://github.com/Kamitoad/itemly/issues/42)–[#48](https://github.com/Kamitoad/itemly/issues/48)) separate testable outcomes. The [issue map](GITHUB-PLAN.md) identifies their parents and dependencies. The [v0.2.0](https://github.com/Kamitoad/itemly/issues/8) and [v0.3.0](https://github.com/Kamitoad/itemly/issues/21) records retain their original scope. No issue was closed or reassigned to a release.
+The [original audit](BACKLOG-REVIEW.md) covers 33 open issues and 233 numbered checks at [538b70e](https://github.com/Kamitoad/itemly/commit/538b70e94dc88b90685e495fbfd630021ec9f3ae). The initial split added #42–#48. The architecture review added #50–#56. The [issue map](GITHUB-PLAN.md) links their scope and dependencies. The [v0.2.0](https://github.com/Kamitoad/itemly/issues/8) and [v0.3.0](https://github.com/Kamitoad/itemly/issues/21) records retain their original scope. No issue was closed or reassigned to a release.
 
 Use the [workflow](../WORKFLOW.md), [issue template](../.github/ISSUE_TEMPLATE/work-item.md) and [PR template](../.github/pull_request_template.md). The [#24 pilot review](BACKLOG-REVIEW.md#pilot-review-of-24-on-pr-38) distinguishes evidence on draft PR [#38](https://github.com/Kamitoad/itemly/pull/38) from missing device checks. Reuse evidence at each milestone. Prioritize data-loss risks and verify recovery before relying on a phone as the only copy.
 
-## 3. Accept outcomes in order
+## 3. Deliver M1 in three phases
+
+**Decision, 2026-12-26.** The roadmap review and initial architecture analysis are complete. A–C are the order of work inside M1. They carry no release dates. Keep React, Capacitor, the shared receipt rules, the review UI, Android SQLite and private image storage. Isolate scan coordination only. Reuse the extractor independently of the web application's persistent upload and backup routes.
+
+### Phase A — Stabilize capture and receipt data
+
+1. **Protect the active receipt first.** In [#50](https://github.com/Kamitoad/itemly/issues/50), reproduce the delayed result from A arriving while editing B. In a rendered test with mocked storage, the next explicit draft save targeted B with A's data. Reject stale success and failure across navigation, cancellation and image changes. Coordinate Back behavior with [#31](https://github.com/Kamitoad/itemly/issues/31).
+2. **Preserve meaning.** [#51](https://github.com/Kamitoad/itemly/issues/51) covers ambiguous quantities such as `2 x 0.5` becoming `20.5`. [#52](https://github.com/Kamitoad/itemly/issues/52) defines and tests included versus additional tax, discounts and adjustments. For EUR 3.99 of goods, EUR 0.19 of included tax leaves EUR 3.99 payable. Additional tax gives EUR 4.18. Preserve originals, flag ambiguity and check existing receipts and backups. Keep adjustment editing in [#43](https://github.com/Kamitoad/itemly/issues/43).
+3. **Classify automatic results.** [#53](https://github.com/Kamitoad/itemly/issues/53) builds on both data fixes. Distinguish an invalid response from a usable incomplete draft, an unreadable image and refusal. Test empty objects and unsupported currency codes alongside valid pasted JSON. Review [#24](https://github.com/Kamitoad/itemly/issues/24) and draft PR [#38](https://github.com/Kamitoad/itemly/pull/38) separately for corrections and explicit draft saves.
+
+**Exit.** The wrong-receipt regression passes, the import fixtures preserve evidence and the validation outcomes match [#16](https://github.com/Kamitoad/itemly/issues/16). Demonstrate the correction and draft path on an identified revision. Carry outstanding physical checks on [#24](https://github.com/Kamitoad/itemly/issues/24) and [#31](https://github.com/Kamitoad/itemly/issues/31) into device verification.
+
+### Phase B — Prove the workflow offline
+
+- [#54](https://github.com/Kamitoad/itemly/issues/54) isolates capture-to-review state behind a replaceable analysis client. Require a known destination and disclosure before analysis. Keep scan identity distinct from save mutation identity. Reuse the locally prepared image, shared normalization and existing review and storage adapters.
+- [#42](https://github.com/Kamitoad/itemly/issues/42) runs a deterministic synthetic photo through that boundary. Exercise [#16](https://github.com/Kamitoad/itemly/issues/16) S1–S7 including cancellation, denial, repeat taps, late results and bounded retry. Keep simulations out of production. [#47](https://github.com/Kamitoad/itemly/issues/47) covers interaction evidence. Use the native adapter from [#13](https://github.com/Kamitoad/itemly/issues/13) to verify storage and reopen.
+
+**Exit.** Zero external uploads and zero paid calls. Compare simulated attempts separately from stored purchases. EUR 1.49 + EUR 2.50 with a printed EUR 3.99 saves once on repeat submission. A printed EUR 4.00 stays visible with a one-cent discrepancy after one attempt. Verify manual and JSON fallback, same-ID reopen, exact quantities, image and original extraction. Web conversion in [#45](https://github.com/Kamitoad/itemly/issues/45) and hosting decisions are outside this phase.
+
+### Phase C — Connect and verify the private service
+
+1. [#55](https://github.com/Kamitoad/itemly/issues/55) records the owner's decision on provider, hosting independent of the PC, access and revocation, retention, permitted inputs, model pricing and both spending caps. A deferral keeps live work blocked.
+2. After approval, [#44](https://github.com/Kamitoad/itemly/issues/44) isolates authenticated analysis from history, exports and backups. [#56](https://github.com/Kamitoad/itemly/issues/56) enforces the attempt policy and reserves budget before each provider call. Verify denial, concurrent requests, restart, unknown costs and sanitized records against [#16](https://github.com/Kamitoad/itemly/issues/16) S1–S8 using a fake provider first.
+3. [#48](https://github.com/Kamitoad/itemly/issues/48) connects the Android client to the service. Verify the integration with synthetic inputs before separately authorizing any live trial. Use the [device checklist](ANDROID.md#real-device-acceptance-checklist) and share offline, restart, update and recovery evidence across [#12](https://github.com/Kamitoad/itemly/issues/12), [#13](https://github.com/Kamitoad/itemly/issues/13) and [#32](https://github.com/Kamitoad/itemly/issues/32).
+
+**Exit.** Meet the first acceptance target on an identified Samsung build with the PC off. Record line accuracy, corrections, costs, attempts, time to save and local recovery. A simulated run cannot establish live accuracy or device acceptance.
+
+## 4. Accept outcomes in order
 
 | Goal | Exit evidence |
 | --- | --- |
-| M1 Android photo to purchase | [#42](https://github.com/Kamitoad/itemly/issues/42) proves the local workflow with a fake. [#44](https://github.com/Kamitoad/itemly/issues/44) covers scan access. [#48](https://github.com/Kamitoad/itemly/issues/48) demonstrates the first acceptance target on a physical phone with explicit approval. Include [#16](https://github.com/Kamitoad/itemly/issues/16) limits, [#24](https://github.com/Kamitoad/itemly/issues/24) corrections, offline fallback and the applicable restart and recovery checks from [#12](https://github.com/Kamitoad/itemly/issues/12), [#13](https://github.com/Kamitoad/itemly/issues/13) and [#32](https://github.com/Kamitoad/itemly/issues/32). |
+| M1 Android photo to purchase | Complete [phases A–C](#3-deliver-m1-in-three-phases), including corrections, offline fallback, bounded costs and physical restart and recovery checks. |
 | M2 Item classification | [#10](https://github.com/Kamitoad/itemly/issues/10) preserves existing category text and supports manual and bulk assignment. [#46](https://github.com/Kamitoad/itemly/issues/46) suggests categories and retains corrections. Evaluate tags separately with real shopping examples. |
 | M3 Spending insights | [#15](https://github.com/Kamitoad/itemly/issues/15) verifies daily, weekly, monthly and per-purchase amounts, averages and drill-down against the [worked example](#spending-questions-after-capture). Agree on adjustment allocation before implementation. |
 | M4 Price comparisons (idea) | Explore price history and store comparisons once equivalent items, units and currencies can be matched reliably. |
@@ -47,8 +74,8 @@ Use the [workflow](../WORKFLOW.md), [issue template](../.github/ISSUE_TEMPLATE/w
 
 ## Handoff
 
-1. **Joint review first.** Compare this planning branch with main and review [#16](https://github.com/Kamitoad/itemly/issues/16), [#42](https://github.com/Kamitoad/itemly/issues/42) and [#48](https://github.com/Kamitoad/itemly/issues/48). Confirm that simulated acceptance, live activation and release remain separate. Keep PR [#38](https://github.com/Kamitoad/itemly/pull/38) and the README in PR [#40](https://github.com/Kamitoad/itemly/pull/40) independent. No merge or product work is part of this phase.
-2. **After review, plan the AI integration.** Resolve the provider, hosting, identity and revocation, retention, permitted inputs, per-scan and monthly limits with the owner. Keep the existing extraction, storage and persistence boundaries replaceable. Record decisions before enabling any live service.
-3. **Then prepare the first build.** Start with [#42](https://github.com/Kamitoad/itemly/issues/42) and the S1–S7 fixtures in [#16](https://github.com/Kamitoad/itemly/issues/16). Coordinate [#24](https://github.com/Kamitoad/itemly/issues/24) and [#47](https://github.com/Kamitoad/itemly/issues/47). Identify a compatible build for the [device checks](ANDROID.md#real-device-acceptance-checklist) and use isolated, disposable data. The historical package at 538b70e excludes [#38](https://github.com/Kamitoad/itemly/pull/38). No new installation or recovery has been verified.
+- **Current scope.** Planning in PR [#49](https://github.com/Kamitoad/itemly/pull/49) only. No feature work, technical decision on a provider, paid calls, deployment, merge or distribution has been authorized.
+- **Once implementation is authorized.** Start with [#50](https://github.com/Kamitoad/itemly/issues/50) and its comments. Reproduce both the new-draft and saved-edit cases before changing the scan flow. [#51](https://github.com/Kamitoad/itemly/issues/51) and [#52](https://github.com/Kamitoad/itemly/issues/52) can proceed independently. Confirm tax and legacy behavior with the owner. Follow the [dependency map](GITHUB-PLAN.md#m1-dependencies).
+- **Separate reviews.** Keep PR [#38](https://github.com/Kamitoad/itemly/pull/38) and the README in PR [#40](https://github.com/Kamitoad/itemly/pull/40) independent. The historical package at 538b70e excludes [#38](https://github.com/Kamitoad/itemly/pull/38). No new installation or recovery has been verified.
 
 At each handoff refresh live issues, PRs and comments. Record decisions, evidence gaps and next owner here. Keep detailed test results in the relevant issue or PR.

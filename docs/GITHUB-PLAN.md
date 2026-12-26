@@ -1,15 +1,31 @@
 # GitHub work map
 
-**2026-12-25 · Planning review.** The December proposal has been applied to the [issue tracker](https://github.com/Kamitoad/itemly/issues). Use the [project plan](PROJECT-PLAN.md) for product decisions and GitHub for current scope, status, blockers and evidence. The [backlog review](BACKLOG-REVIEW.md) preserves the original 233 checks. New acceptance criteria live in their issues.
+**2026-12-26 · Phase plan.** Use the [project plan](PROJECT-PLAN.md) for product decisions and the [issue tracker](https://github.com/Kamitoad/itemly/issues) for current scope, status, blockers and evidence. The [backlog review](BACKLOG-REVIEW.md) preserves the original 233 checks. New acceptance criteria live in their issues.
 
 ## Find work by outcome
 
 | Goal | Work and evidence |
 | --- | --- |
-| [M1 · Android scan](https://github.com/Kamitoad/itemly/labels/goal%3A%20android-scan) | [#16](https://github.com/Kamitoad/itemly/issues/16) owns consent, retry and cost policy. Start with [#42](https://github.com/Kamitoad/itemly/issues/42) for a simulated draft. [#44](https://github.com/Kamitoad/itemly/issues/44) covers restricted access. [#48](https://github.com/Kamitoad/itemly/issues/48) requires both before a separately approved phone trial. |
+| [M1 · Android scan](https://github.com/Kamitoad/itemly/labels/goal%3A%20android-scan) | Stabilize receipt data, prove the workflow offline, then connect the private service. See [M1 dependencies](#m1-dependencies). |
 | M1 · Review and safe storage | [#24](https://github.com/Kamitoad/itemly/issues/24) and draft PR [#38](https://github.com/Kamitoad/itemly/pull/38) cover price corrections. [#43](https://github.com/Kamitoad/itemly/issues/43) covers adjustments, [#47](https://github.com/Kamitoad/itemly/issues/47) verifies the review journey and [#31](https://github.com/Kamitoad/itemly/issues/31) covers Back. Share one disposable-device run across [#12](https://github.com/Kamitoad/itemly/issues/12), [#13](https://github.com/Kamitoad/itemly/issues/13) and [#32](https://github.com/Kamitoad/itemly/issues/32). Record the result against each issue. |
 | [M2 · Categories](https://github.com/Kamitoad/itemly/labels/goal%3A%20categories) | [#10](https://github.com/Kamitoad/itemly/issues/10) owns the managed vocabulary, migration, unassigned queue and bulk assignment. [#46](https://github.com/Kamitoad/itemly/issues/46) adds editable suggestions after [#10](https://github.com/Kamitoad/itemly/issues/10). |
 | [M3 · Insights](https://github.com/Kamitoad/itemly/labels/goal%3A%20insights) | [#15](https://github.com/Kamitoad/itemly/issues/15) depends on [#10](https://github.com/Kamitoad/itemly/issues/10). Manual categories suffice to test the reporting rules. Automatic suggestions can be evaluated separately. |
+
+## M1 dependencies
+
+The [three phases](PROJECT-PLAN.md#3-deliver-m1-in-three-phases) sequence M1 without replacing version milestones. [#16](https://github.com/Kamitoad/itemly/issues/16) owns the policy, original seven requirements and S1–S8. Its children are [#53](https://github.com/Kamitoad/itemly/issues/53), [#54](https://github.com/Kamitoad/itemly/issues/54), [#42](https://github.com/Kamitoad/itemly/issues/42), [#55](https://github.com/Kamitoad/itemly/issues/55), [#44](https://github.com/Kamitoad/itemly/issues/44), [#56](https://github.com/Kamitoad/itemly/issues/56) and [#48](https://github.com/Kamitoad/itemly/issues/48). Keep the independent fixes [#50](https://github.com/Kamitoad/itemly/issues/50)–[#52](https://github.com/Kamitoad/itemly/issues/52) visible under the Android scan goal.
+
+| Phase | Work | Required before acceptance |
+| --- | --- | --- |
+| A | [#50](https://github.com/Kamitoad/itemly/issues/50) late responses, [#51](https://github.com/Kamitoad/itemly/issues/51) quantities, [#52](https://github.com/Kamitoad/itemly/issues/52) tax and discounts | Independent fixes. Start with the wrong-receipt risk in [#50](https://github.com/Kamitoad/itemly/issues/50). |
+| A | [#53](https://github.com/Kamitoad/itemly/issues/53) automatic result validation | [#51](https://github.com/Kamitoad/itemly/issues/51) and [#52](https://github.com/Kamitoad/itemly/issues/52) supply verified normalization and reconciliation cases. |
+| B | [#54](https://github.com/Kamitoad/itemly/issues/54) scan coordination | [#50](https://github.com/Kamitoad/itemly/issues/50) and [#53](https://github.com/Kamitoad/itemly/issues/53) protect active edits and define accepted outcomes. |
+| B | [#42](https://github.com/Kamitoad/itemly/issues/42) deterministic scan | [#54](https://github.com/Kamitoad/itemly/issues/54) supplies the replaceable client and lifecycle. |
+| C | [#55](https://github.com/Kamitoad/itemly/issues/55) operating decision | [#42](https://github.com/Kamitoad/itemly/issues/42) supplies the offline demonstration. Record owner approval before proceeding. |
+| C | [#44](https://github.com/Kamitoad/itemly/issues/44) restricted service and [#56](https://github.com/Kamitoad/itemly/issues/56) budget enforcement | Both require [#55](https://github.com/Kamitoad/itemly/issues/55). Verify each with a fake provider. |
+| C | [#48](https://github.com/Kamitoad/itemly/issues/48) Android integration and trial | [#42](https://github.com/Kamitoad/itemly/issues/42), [#44](https://github.com/Kamitoad/itemly/issues/44) and [#56](https://github.com/Kamitoad/itemly/issues/56) plus explicit approval before a paid call or transfer of a real image. |
+
+The table lists whole-issue blockers. For a partial dependency, link the specific evidence instead. [#24](https://github.com/Kamitoad/itemly/issues/24) supplies the draft path, [#31](https://github.com/Kamitoad/itemly/issues/31) covers Back, [#43](https://github.com/Kamitoad/itemly/issues/43) covers adjustment editing and [#47](https://github.com/Kamitoad/itemly/issues/47) verifies interactions. [#13](https://github.com/Kamitoad/itemly/issues/13) supplies local save and reopen checks without waiting for [#45](https://github.com/Kamitoad/itemly/issues/45). Keep [#16](https://github.com/Kamitoad/itemly/issues/16) open through its children's acceptance. Never make the parent a blocker for its own children.
 
 ## Where split requirements live
 
@@ -30,4 +46,4 @@ The [18 deferred issues](BACKLOG-REVIEW.md#defer-until-the-related-need-arises-1
 
 ## Review handoff
 
-Review the scope and dependencies with the owner before beginning AI architecture planning. The next conversation should read the [handoff](PROJECT-PLAN.md#handoff), [#16](https://github.com/Kamitoad/itemly/issues/16) and its children, including comments. Preserve pending evidence and use the [workflow](../WORKFLOW.md). After an approved merge, link the plan on the default branch from both version indexes.
+Follow the [handoff](PROJECT-PLAN.md#handoff) and [workflow](../WORKFLOW.md). Check live issue bodies, comments and links before starting a task. After an approved merge, link the plan on the default branch from both version indexes.
