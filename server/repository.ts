@@ -3,6 +3,7 @@ import { replaceReceiptItems } from "../shared/receipt-edit.js";
 import { confirmedReceiptError, receiptValidationState } from "../shared/receipt-validation.js";
 import {
   calculateReceipt,
+  calculateStoredReceipt,
   receiptDraftSchema,
   updateReceiptSchema,
   receiptMutationSchema,
@@ -145,7 +146,7 @@ function persistReceipt(db: ReceiptDatabase, request: SaveReceiptRequest, update
         calculation.itemCount === null ? null : String(calculation.itemCount),
         calculation.positionCount,
         request.status,
-        receiptValidationState(draft),
+        receiptValidationState(draft, calculation),
         createdAt,
         request.status === "confirmed" ? previous?.confirmedAt ?? createdAt : null,
         draft.notes,
@@ -313,6 +314,10 @@ function mapStoredDraft(receipt: Row, items: Row[], adjustments: Row[], payment:
     subtotalMinor: receipt.subtotal_minor,
     receiptDiscountMinor: receipt.discount_total_minor,
     taxTotalMinor: receipt.tax_total_minor,
+    taxTreatment: savedDraft?.taxTreatment,
+    taxRowsMinor: savedDraft?.taxRowsMinor,
+    taxConfirmation: savedDraft?.taxConfirmation,
+    discountConfirmation: savedDraft?.discountConfirmation,
     totalMinor: receipt.total_minor,
     notes: receipt.notes,
     items: items.map((item) => ({
@@ -386,7 +391,7 @@ export function getReceipt(db: ReceiptDatabase, id: string) {
     scannedAt: receipt.scanned_at,
     confirmedAt: receipt.confirmed_at as string | null,
     draft,
-    calculations: calculateReceipt(draft),
+    calculations: calculateStoredReceipt(draft, receipt.status === "confirmed" ? "confirmed" : "draft"),
     attachment: attachment
       ? {
           token: attachment.storage_reference,

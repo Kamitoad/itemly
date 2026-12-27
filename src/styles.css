@@ -221,6 +221,12 @@ h2, h3, p { margin-top: 0; }
 .balanced .balance-badge { color: var(--green); }
 .balance-badge svg { width: 14px; }
 .summary-rows { padding-top: 10px; }
+.summary-rows > div > span { overflow-wrap: anywhere; }
+.amount-review { margin-top: 12px; font-size: 13px; line-height: 1.5; }
+.amount-review label { display: block; margin-bottom: 6px; font-weight: 700; }
+.amount-review p { color: var(--warning); margin: 0 0 8px; }
+.amount-review select[aria-invalid="true"] { border-color: var(--warning); }
+.amount-review .button { white-space: normal; }
 .summary-rows > div { min-height: 39px; display: flex; align-items: center; justify-content: space-between; gap: 15px; font-size: 13px; color: var(--muted); }
 .summary-rows strong { color: var(--ink); }
 .summary-rows .emphasized { border-top: 1px solid #dfe2db; color: var(--ink); font-weight: 780; margin-top: 5px; padding-top: 5px; }

@@ -1,5 +1,14 @@
 import { exactDecimalPattern, type ReceiptDraft, type ReceiptItem } from "./receipt.js";
 
+export function setTaxTreatment(draft: ReceiptDraft, taxTreatment: NonNullable<ReceiptDraft["taxTreatment"]>): ReceiptDraft {
+  const fieldSources = { ...draft.fieldSources };
+  delete fieldSources["/taxTreatment"];
+  fieldSources.taxTreatment = taxTreatment === "unknown" ? "uncertain" : "user_entered";
+  if (!draft.taxTotalMinor) delete fieldSources.taxTreatment;
+  const uncertaintyFields = draft.uncertaintyFields.filter((path) => path !== "taxTreatment" && path !== "/taxTreatment");
+  return { ...draft, taxTreatment, fieldSources, uncertaintyFields };
+}
+
 // Imports and saved receipts can refer to the same item field in three ways.
 export function decimalFieldPaths(index: number, key: "quantity" | "packageSize") {
   return [`items[${index}].${key}`, `items.${index}.${key}`, `/items/${index}/${key}`];

@@ -603,7 +603,14 @@ function SaveScreen({ draft, imageUrl, onBack, onSave, saving, editing }: {
         <div className="final-total"><span>Gesamtbetrag</span><strong>{formatMoney(draft.totalMinor, draft.currency)}</strong></div>
         <StatusPill calculations={calculations} uncertaintyCount={draft.uncertaintyFields.length} currencyNeedsReview={currencyNeedsReview} compact />
       </div>
-      {!calculations.isBalanced && <div className="save-warning"><AlertIcon /><p><strong>Noch nicht ausgeglichen</strong><span>Du kannst diesen Einkauf als Entwurf speichern und später ergänzen. Bestätigen ist erst bei übereinstimmenden Beträgen möglich.</span></p></div>}
+      {(calculations.taxAmountNeedsReview || calculations.taxNeedsReview || calculations.discountNeedsReview)
+        ? <div className="save-warning"><AlertIcon /><p><strong>Bonabgleich offen</strong><span>
+          {calculations.taxAmountNeedsReview && "Bitte prüfe die abweichenden Steuerbeträge. "}
+          {calculations.taxNeedsReview && "Bitte kläre, ob die Steuer enthalten ist. "}
+          {calculations.discountNeedsReview && "Bitte prüfe den Bonrabatt. "}
+          Du kannst den Bon als Entwurf speichern.
+        </span></p></div>
+        : !calculations.isBalanced && <div className="save-warning"><AlertIcon /><p><strong>Noch nicht ausgeglichen</strong><span>Du kannst diesen Einkauf als Entwurf speichern und später ergänzen. Bestätigen ist erst bei übereinstimmenden Beträgen möglich.</span></p></div>}
       {currencyNeedsReview && <div className="save-warning"><AlertIcon /><p><strong>Währung prüfen</strong><span>Bitte wähle oder bestätige die Währung in der Prüfansicht. Als Entwurf kannst du den Bon bereits speichern.</span></p></div>}
       <div className="save-facts"><span><DatabaseIcon /> SQLite-Datensatz</span><span><ImageIcon /> Originalbild</span><span><DownloadIcon /> Portable JSON-Exporte</span></div>
       <div className="save-buttons">
@@ -680,6 +687,9 @@ function HistoryScreen({ onOpen, onNew }: { onOpen: (id: string) => void; onNew:
 
 function DetailScreen({ receipt, onBack, onNew, onEdit, onDelete, onRestore, saving }: { receipt: StoredReceipt; onBack: () => void; onNew: () => void; onEdit: (itemId?: string | null) => void; onDelete: () => void; onRestore: () => void; saving: boolean }) {
   const { draft, calculations } = receipt;
+  const taxLabel = calculations.taxNeedsReview ? "unklar"
+    : draft.taxTreatment === "included" ? "enthalten"
+    : draft.taxTreatment === "additional" ? "zusätzlich" : "bisher zusätzlich";
   const [confirmDelete, setConfirmDelete] = useState(false);
   return (
     <section className="page detail-page">
@@ -710,7 +720,12 @@ function DetailScreen({ receipt, onBack, onNew, onEdit, onDelete, onRestore, sav
       <section className="detail-items"><div className="items-header"><div><h2>Artikel</h2><p>{calculations.positionCount} Positionen</p></div></div>
         <div className="saved-items">{draft.items.filter((item) => !item.excluded).map((item, index) => <div className="saved-item" key={item.id}><span>{String(index + 1).padStart(2, "0")}</span><p><strong>{item.normalizedName || item.rawName || "Unbenannter Artikel"}</strong><small>{item.quantity ? `${item.quantity} ${item.quantityUnit ?? ""}` : "Menge unbekannt"}{item.category ? ` · ${item.category}` : ""}</small>{!receipt.deletedAt && <button className="text-button item-edit-link" disabled={saving} onClick={() => onEdit(item.id)} aria-label={`Artikel ${item.normalizedName || item.rawName || index + 1} bearbeiten`}>Bearbeiten</button>}</p><b>{formatMoney(item.lineTotalMinor, draft.currency)}</b></div>)}</div>
       </section>
-      <section className="summary-card balanced detail-summary"><div className="summary-rows"><div><span>Positionen</span><strong>{formatMoney(calculations.itemsTotalMinor, draft.currency)}</strong></div><div><span>Steuern</span><strong>{formatMoney(draft.taxTotalMinor, draft.currency)}</strong></div><div className="emphasized"><span>Gesamt</span><strong>{formatMoney(draft.totalMinor, draft.currency)}</strong></div></div></section>
+      <section className="summary-card detail-summary"><div className="summary-rows">
+        <div><span>Positionen</span><strong>{formatMoney(calculations.itemsTotalMinor, draft.currency)}</strong></div>
+        <div><span>Steuern{draft.taxTotalMinor ? ` (${taxLabel})` : ""}</span>
+          <strong>{formatMoney(draft.taxTotalMinor, draft.currency)}</strong></div>
+        <div className="emphasized"><span>Gesamt</span><strong>{formatMoney(draft.totalMinor, draft.currency)}</strong></div>
+      </div></section>
       {draft.notes && <section className="section-card detail-notes"><h2>Weitere Informationen</h2><p>{draft.notes}</p></section>}
       {Capacitor.isNativePlatform() ? <p className="backup-link">Vollständige Handy-Sicherung unter „Zum Verlauf“ → „Daten &amp; Sicherung“.</p> : <div className="export-actions"><a className="button secondary" href={`/api/receipts/${receipt.id}/export.json`}><CodeIcon /> JSON exportieren</a><a className="button primary" href={`/api/receipts/${receipt.id}/export.bundle.json`}><DownloadIcon /> Daten + Bonbild</a></div>}
     </section>

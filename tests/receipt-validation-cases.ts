@@ -3,6 +3,25 @@ import { createEmptyDraft, createEmptyItem, type ReceiptDraft } from "../shared/
 const currencyError = "Bitte wähle oder bestätige die Währung. Der Bon kann bereits als Entwurf gespeichert werden.";
 const balanceError = "Ein nicht ausgeglichener Bon kann nur als Entwurf gespeichert werden.";
 
+// Build a legacy confirmed fixture by removing only the treatment from a
+// formerly additive snapshot. Normal saves must reject that missing choice.
+export const taxBackupCases = [
+  { treatment: "included", total: 399, status: "confirmed" },
+  { treatment: "additional", total: 418, status: "confirmed" },
+  { treatment: "unknown", total: 418, status: "draft" },
+  { treatment: "conflict", total: 399, status: "draft" },
+  { treatment: "legacy", total: 418, status: "confirmed" }
+] as const;
+
+export function taxFixture(treatment: string, totalMinor: number) {
+  return JSON.stringify({
+    currency: "EUR", taxTotalMinor: 19, totalMinor,
+    taxTreatment: treatment === "legacy" ? undefined : treatment === "conflict" ? "included" : treatment,
+    ...(treatment === "conflict" ? { adjustments: [{ type: "tax", amountMinor: 17 }] } : {}),
+    items: [{ rawName: "FIRST", lineTotalMinor: 149 }, { rawName: "SECOND", lineTotalMinor: 250 }]
+  });
+}
+
 // Independent expected outcomes characterize both adapters before consolidation.
 export const receiptValidationCases: {
   name: string;
@@ -11,6 +30,47 @@ export const receiptValidationCases: {
   error: string | null;
 }[] = [
   { name: "balanced unverified item", change: () => undefined, state: "balanced", error: null },
+  { name: "zero tax contradicts a printed tax row", change: (draft) => {
+    draft.taxTotalMinor = 0;
+    draft.taxRowsMinor = 19;
+  }, state: "incomplete", error: "Steuer" },
+  { name: "confirmed zero tax over a printed tax row", change: (draft) => {
+    draft.taxTotalMinor = 0;
+    draft.taxRowsMinor = 19;
+    draft.taxConfirmation = { receiptMinor: 0, adjustmentsMinor: 19 };
+  }, state: "balanced", error: null },
+  { name: "stale tax confirmation", change: (draft) => {
+    draft.taxTotalMinor = 0;
+    draft.taxRowsMinor = 20;
+    draft.taxConfirmation = { receiptMinor: 0, adjustmentsMinor: 19 };
+  }, state: "incomplete", error: "Steuer" },
+  { name: "included tax", change: (draft) => { draft.taxTotalMinor = 19; draft.taxTreatment = "included"; }, state: "balanced", error: null },
+  { name: "additional tax", change: (draft) => { draft.taxTotalMinor = 19; draft.taxTreatment = "additional"; draft.totalMinor = 119; }, state: "balanced", error: null },
+  { name: "unknown tax despite matching total", change: (draft) => {
+    draft.taxTotalMinor = 19;
+    draft.totalMinor = 119;
+  }, state: "incomplete", error: "Steuer" },
+  { name: "missing legacy tax treatment on write", change: (draft) => {
+    delete draft.taxTreatment;
+    draft.taxTotalMinor = 19;
+    draft.totalMinor = 119;
+  }, state: "incomplete", error: "Steuer" },
+  { name: "explicit but disputed tax treatment", change: (draft) => {
+    draft.taxTotalMinor = 19;
+    draft.taxTreatment = "included";
+    draft.uncertaintyFields = ["/taxTreatment"];
+  }, state: "incomplete", error: "Steuer" },
+  { name: "conflicting discounts despite matching total", change: (draft) => {
+    draft.receiptDiscountMinor = 50;
+    draft.adjustments = [{ id: crypto.randomUUID(), type: "receipt_discount", amountMinor: 40, label: "Coupon", sourceLine: null }];
+    draft.totalMinor = 50;
+  }, state: "incomplete", error: "Rabatt" },
+  { name: "confirmed receipt discount over conflicting rows", change: (draft) => {
+    draft.receiptDiscountMinor = 50;
+    draft.adjustments = [{ id: crypto.randomUUID(), type: "receipt_discount", amountMinor: 40, label: "Coupon", sourceLine: null }];
+    draft.discountConfirmation = { receiptMinor: 50, adjustmentsMinor: 40 };
+    draft.totalMinor = 50;
+  }, state: "balanced", error: null },
   { name: "missing printed total", change: (draft) => { draft.totalMinor = null; }, state: "incomplete", error: balanceError },
   { name: "missing line price", change: (draft) => { draft.items[0].lineTotalMinor = null; }, state: "incomplete", error: balanceError },
   { name: "different printed total", change: (draft) => { draft.totalMinor = 101; }, state: "discrepancy", error: balanceError },

@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DatabaseSync } from "node:sqlite";
 import { calculateReceipt, createEmptyDraft, createEmptyItem, createUuid } from "../shared/receipt.js";
 import { applyCurrencyPreference, confirmCurrency } from "../shared/currency.js";
-import { updateReceiptItem } from "../shared/receipt-edit.js";
+import { setTaxTreatment, updateReceiptItem } from "../shared/receipt-edit.js";
 import { parseNativeBackup } from "../shared/native-backup.js";
-import { receiptValidationCases, validationDraft } from "./receipt-validation-cases.js";
+import { receiptValidationCases, taxBackupCases, taxFixture, validationDraft } from "./receipt-validation-cases.js";
 
 type TestRow = {
   id: string;
@@ -129,6 +129,51 @@ describe("phone-local receipt adapter", () => {
     state.db!.exec("DELETE FROM receipt_audit_events; DELETE FROM receipt_mutations; DELETE FROM receipts;");
     state.images.clear();
   }
+
+  it.each(taxBackupCases)("restores $treatment tax and evidence from an Android backup", async ({ treatment, total, status }) => {
+    const json = taxFixture(treatment, total);
+    const { draft, extraction } = await nativeApi.importChatGptReceipt(json, null);
+    if (treatment === "legacy") {
+      delete draft.fieldSources.taxTreatment;
+      draft.taxTreatment = "additional";
+    }
+    const { id } = await nativeApi.saveReceipt({ clientMutationId: createUuid(), draft, status, attachment: null, extractionId: extraction.id });
+    if (treatment === "legacy") {
+      state.db!.prepare("UPDATE receipts SET draft_json = json_remove(draft_json, '$.taxTreatment') WHERE id = ?").run(id);
+      delete draft.taxTreatment;
+    }
+    const before = (await nativeApi.loadReceipt(id)).receipt;
+    const backup = await nativeApi.createNativeBackup({ lastCurrency: "EUR", theme: null });
+    clearDatabase();
+    if (treatment === "additional") {
+      const ambiguous = structuredClone(backup);
+      ambiguous.receipts[0].draft_json = JSON.stringify({ ...draft, taxTreatment: "unknown" });
+      await expect(nativeApi.restoreNativeBackup(ambiguous)).rejects.toThrow("ausgeglichen");
+      expect((await nativeApi.loadHistory()).receipts).toHaveLength(0);
+    }
+    await nativeApi.restoreNativeBackup(await parseNativeBackup(JSON.stringify(backup)));
+    const restored = (await nativeApi.loadReceipt(id)).receipt;
+    expect(restored).toEqual(before);
+    expect(restored.draft).toEqual(draft);
+    expect(JSON.parse(state.records[0].extraction_json!).rawResult).toEqual(JSON.parse(json));
+    expect(restored.calculations).toMatchObject({ calculatedTotalMinor: status === "draft" ? null : total, isBalanced: status === "confirmed" });
+    expect((await nativeApi.loadHistory()).receipts[0].validationState).toBe(status === "draft" ? "incomplete" : "balanced");
+    if (treatment === "conflict") {
+      const update = { clientMutationId: createUuid(), expectedRevision: 1, status: "confirmed" as const, draft: restored.draft };
+      await expect(nativeApi.updateReceipt(id, update)).rejects.toThrow("Steuer");
+      const taxConfirmation = { receiptMinor: 19, adjustmentsMinor: 17 };
+      await nativeApi.updateReceipt(id, { ...update, draft: { ...restored.draft, taxConfirmation } });
+      expect((await nativeApi.loadReceipt(id)).receipt).toMatchObject({ revision: 2, status: "confirmed",
+        draft: { taxConfirmation, taxRowsMinor: 17 }, calculations: { isBalanced: true, calculatedTotalMinor: 399 } });
+    }
+    if (treatment === "legacy" || treatment === "unknown") {
+      const update = { clientMutationId: createUuid(), expectedRevision: 1, status: "confirmed" as const, draft: restored.draft };
+      await expect(nativeApi.updateReceipt(id, update)).rejects.toThrow("Steuer");
+      expect((await nativeApi.loadReceipt(id)).receipt).toEqual(before);
+      await nativeApi.updateReceipt(id, { ...update, draft: setTaxTreatment(restored.draft, "additional") });
+      expect((await nativeApi.loadReceipt(id)).receipt).toMatchObject({ revision: 2, status: "confirmed", draft: { taxTreatment: "additional", taxTotalMinor: 19 } });
+    }
+  });
 
   it.each(["missing", "permission", "blob", "empty"] as const)("keeps active and trashed receipt data accessible with %s image bytes", async (failure) => {
     const backup = await createBackupFixture();
