@@ -15,6 +15,13 @@ const nullableMoney = z.number().int().safe().nullable();
 export const exactDecimalPattern = /^\d+(?:\.\d{1,6})?$/;
 const nullableDecimal = z.string().regex(exactDecimalPattern).nullable();
 
+// Validate the whole string. Stripping signs or units can invent a different quantity.
+export function normalizeDecimal(value: string | null): string | null {
+  if (value === null) return null;
+  const normalized = value.trim().replace(",", ".");
+  return exactDecimalPattern.test(normalized) ? normalized : null;
+}
+
 export const receiptItemSchema = z.object({
   id: z.string().uuid(),
   lineNumber: z.number().int().positive().nullable(),

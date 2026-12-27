@@ -4,7 +4,7 @@ import { decimalFieldPaths } from "./receipt-edit.js";
 import {
   createEmptyDraft,
   createUuid,
-  exactDecimalPattern,
+  normalizeDecimal,
   receiptDraftSchema,
   type Provenance,
   type ReceiptDraft
@@ -139,13 +139,6 @@ export const chatGptReceiptPrompt = [
   "Trage unsichere JSON-Pfade in uncertaintyFields ein. Nutze in items[].uncertainties ausschließlich kurze betroffene Feldnamen wie sku, quantity oder lineTotalMinor (maximal 100 Zeichen je Eintrag), keine Erklärungen oder ganzen Sätze.",
   `Nutze exakt diese Struktur: ${JSON.stringify(receiptImportShape, null, 2)}`
 ].join("\n\n");
-
-function normalizeDecimal(value: string | null): string | null {
-  if (value === null) return null;
-  // Keep the original in rawResult. Stripping signs or units can invent a different quantity.
-  const normalized = value.trim().replace(",", ".");
-  return exactDecimalPattern.test(normalized) ? normalized : null;
-}
 
 function validDate(value: string | null): string | null {
   return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;

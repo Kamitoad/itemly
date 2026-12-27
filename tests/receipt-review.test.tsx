@@ -151,6 +151,71 @@ describe("rendered receipt review", () => {
     expect(screen.getByRole("heading", { name: "Deine Bons" })).toBeTruthy();
   });
 
+  it("keeps invalid decimal keystrokes visible and blocks saving until the full input is valid", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", totalMinor: 149,
+      items: [{ rawName: "TEE", quantity: "-1", packageSize: "2 x 0.5", lineTotalMinor: 149 }]
+    }));
+    const { user, extractionId } = await openImportedReview(draft);
+    const quantity = screen.getByLabelText("Menge") as HTMLInputElement;
+    const size = screen.getByLabelText("Packungsgröße") as HTMLInputElement;
+    await user.type(quantity, "-1");
+    await user.type(size, "2 x 0.5");
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect.soft(quantity.value).toBe("-1");
+    expect.soft(size.value).toBe("2 x 0.5");
+    expect(api.saveReceipt).not.toHaveBeenCalled();
+    expect(screen.getByText("2 unsichere Felder")).toBeTruthy();
+    expect(quantity.checkValidity()).toBe(false);
+    expect(size.checkValidity()).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Fertig" }));
+    await user.click(screen.getByRole("button", { name: /Weiter/ }));
+    expect(screen.getByLabelText("Menge")).toBe(quantity);
+    await replace(user, quantity, "2");
+    await replace(user, size, "0,500001");
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(api.saveReceipt).toHaveBeenCalledOnce();
+    const saved = vi.mocked(api.saveReceipt).mock.calls[0][0];
+    expect(saved.extractionId).toBe(extractionId);
+    expect(saved.draft.uncertaintyFields).toEqual([]);
+    expect(saved.draft.items[0]).toMatchObject({ quantity: "2", packageSize: "0.500001", uncertainties: [], rawName: "TEE", lineTotalMinor: 149 });
+  });
+
+  it("allows clearing an invalid paste without resolving the original warning", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", totalMinor: 100, items: [{ rawName: "RAW", quantity: "-1", lineTotalMinor: 100 }]
+    }));
+    const { user } = await openImportedReview(draft);
+    const quantity = screen.getByLabelText("Menge") as HTMLInputElement;
+    await user.click(quantity);
+    await user.paste("1.234,56");
+    await user.tab();
+    expect(quantity.value).toBe("1.234,56");
+    expect(screen.getByRole("alert").textContent).toContain("höchstens sechs Nachkommastellen");
+    await user.clear(quantity);
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    const saved = vi.mocked(api.saveReceipt).mock.calls[0][0].draft;
+    expect(saved.items[0]).toMatchObject({ quantity: null, uncertainties: ["quantity"], source: "uncertain" });
+    expect(saved.uncertaintyFields).toEqual(["items[0].quantity"]);
+    expect(saved.fieldSources["items[0].quantity"]).toBe("uncertain");
+  });
+
+  it("does not commit a valid prefix, a stale value or a truncated decimal when switching items", async () => {
+    const { user } = await openImportedReview();
+    const quantity = screen.getByLabelText("Menge") as HTMLInputElement;
+    await replace(user, quantity, "1,");
+    expect(quantity.value).toBe("1,");
+    await user.type(quantity, "0000001");
+    await user.click(screen.getByRole("button", { name: /＋ Artikel/ }));
+    expect(screen.getByLabelText("Menge")).toBe(quantity);
+    expect(quantity.value).toBe("1,0000001");
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(api.saveReceipt).not.toHaveBeenCalled();
+    await user.clear(quantity);
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(vi.mocked(api.saveReceipt).mock.calls[0][0].draft.items[0].quantity).toBeNull();
+  });
+
   it("resolves only the corrected decimal warning and keeps the source extraction", async () => {
     const { draft } = parsePastedReceiptJson(JSON.stringify({
       currency: "EUR", totalMinor: 298, uncertaintyFields: ["items.0.quantity", "/items/0/packageSize", "items[0].sku"],
@@ -160,9 +225,11 @@ describe("rendered receipt review", () => {
     expect(screen.getByText("3 unsichere Felder")).toBeTruthy();
     expect(screen.getByLabelText("Menge").getAttribute("placeholder")).toBe("Bitte prüfen");
     await user.type(screen.getByLabelText("Menge"), "2");
+    await user.tab();
     expect(screen.getByText("2 unsichere Felder")).toBeTruthy();
     expect(screen.getByLabelText("Packungsgröße").getAttribute("placeholder")).toBe("Bitte prüfen");
     await user.type(screen.getByLabelText("Packungsgröße"), "0,500001");
+    await user.tab();
     expect(screen.getByText("1 unsicheres Feld")).toBeTruthy();
     expect(api.saveReceipt).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Als Entwurf" }));

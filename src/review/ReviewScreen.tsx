@@ -34,7 +34,13 @@ export default function ReviewScreen({
   const [removed, setRemoved] = useState<{ item: ReceiptItem; index: number; snapshot: ReceiptDraft } | null>(null);
   const calculations = useMemo(() => calculateReceipt(draft), [draft]);
 
+  function canLeaveItem() {
+    const invalid = reviewRef.current?.querySelector<HTMLInputElement>("input[data-decimal-input]:invalid");
+    return !invalid || invalid.reportValidity();
+  }
+
   function proceed(action: () => void) {
+    if (!canLeaveItem()) return;
     const inputs = reviewRef.current?.querySelectorAll<HTMLInputElement>("input[data-money-input]") ?? [];
     for (const input of inputs) if (!input.reportValidity()) return;
     action();
@@ -65,6 +71,7 @@ export default function ReviewScreen({
   }
 
   function addItem() {
+    if (!canLeaveItem()) return;
     const item = createEmptyItem(draft.items.length + 1);
     onChange({ ...draft, items: [...draft.items, item] });
     setExpandedId(item.id);
@@ -107,7 +114,7 @@ export default function ReviewScreen({
               index={index}
               currency={draft.currency}
               expanded={expandedId === item.id}
-              onToggle={() => setExpandedId(expandedId === item.id ? null : item.id)}
+              onToggle={() => { if (canLeaveItem()) setExpandedId(expandedId === item.id ? null : item.id); }}
               onChange={(changed) => onChange(updateReceiptItem(draft, changed))}
               onRemove={() => removeItem(item.id)}
             />
