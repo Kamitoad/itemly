@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { attachmentTokenSchema, calculateReceipt, receiptDraftSchema } from "./receipt.js";
+import { attachmentTokenSchema, calculateStoredReceipt, receiptDraftSchema } from "./receipt.js";
 import { needsCurrencyReview } from "./currency.js";
 
 // Versioned logical snapshots, not executable SQL or platform-specific DB files.
@@ -74,7 +74,7 @@ export async function validateNativeBackup(raw: unknown): Promise<NativeBackup> 
   for (const row of backup.receipts) {
     const draft = receiptDraftSchema.safeParse(JSON.parse(row.draft_json));
     if (!draft.success) throw new Error("Ein Beleg in der Sicherung hat ein ungültiges Format.");
-    if (row.status === "confirmed" && (needsCurrencyReview(draft.data) || !calculateReceipt(draft.data).isBalanced || !row.confirmed_at)) {
+    if (row.status === "confirmed" && (needsCurrencyReview(draft.data) || !calculateStoredReceipt(draft.data, row.status).isBalanced || !row.confirmed_at)) {
       throw new Error("Ein bestätigter Beleg in der Sicherung ist nicht vollständig oder ausgeglichen.");
     }
     if (row.attachment_json) {

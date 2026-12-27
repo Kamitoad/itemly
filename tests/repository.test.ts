@@ -6,7 +6,9 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { createEmptyDraft, createEmptyItem, type SaveReceiptRequest } from "../shared/receipt.js";
 import { applyCurrencyPreference, confirmCurrency, UNKNOWN_CURRENCY } from "../shared/currency.js";
-import { receiptValidationCases, validationDraft } from "./receipt-validation-cases.js";
+import { receiptValidationCases, taxBackupCases, taxFixture, validationDraft } from "./receipt-validation-cases.js";
+import { parsePastedReceiptJson } from "../shared/receipt-import.js";
+import { setTaxTreatment } from "../shared/receipt-edit.js";
 import { openDatabase } from "../server/database.js";
 import { createBackupPayload, restoreBackupPayload } from "../server/backup.js";
 import {
@@ -64,6 +66,41 @@ afterEach(() => {
 });
 
 describe("transactional receipt persistence", () => {
+  it.each(taxBackupCases)("restores $treatment tax and evidence from a web backup", ({ treatment, total, status }) => {
+    const { draft, rawResult } = parsePastedReceiptJson(taxFixture(treatment, total));
+    const extractionId = crypto.randomUUID();
+    storePendingExtraction(db, { id: extractionId, provider: "chatgpt-paste", model: null, status: "completed", rawResult,
+      uncertaintyFields: draft.uncertaintyFields, validationErrors: [] });
+    if (treatment === "legacy") {
+      delete draft.fieldSources.taxTreatment;
+      draft.taxTreatment = "additional";
+    }
+    const id = saveReceipt(db, { clientMutationId: crypto.randomUUID(), draft, status, attachment: null, extractionId });
+    if (treatment === "legacy") {
+      db.prepare("UPDATE audit_events SET new_value = json_remove(new_value, '$.taxTreatment') WHERE receipt_id = ?").run(id);
+      delete draft.taxTreatment;
+    }
+    const before = getReceipt(db, id)!;
+    db.exec("PRAGMA wal_checkpoint(FULL)");
+    const backup = createBackupPayload(databasePath, join(directory, "receipts"));
+    db.close();
+    const target = join(directory, "tax-restore");
+    restoreBackupPayload(backup, target);
+    db = openDatabase(join(target, "receipts.sqlite"));
+    const restored = getReceipt(db, id)!;
+    expect(restored).toEqual(before);
+    expect(restored.draft).toEqual(draft);
+    expect(restored.extractions).toMatchObject([{ rawResult }]);
+    expect(restored.calculations).toMatchObject({ calculatedTotalMinor: status === "draft" ? null : total, isBalanced: status === "confirmed" });
+    if (treatment === "legacy" || treatment === "unknown") {
+      const update = { clientMutationId: crypto.randomUUID(), expectedRevision: 1, status: "confirmed" as const, draft: restored.draft };
+      expect(() => updateReceipt(db, id, update)).toThrow("Steuer");
+      expect(getReceipt(db, id)).toEqual(before);
+      updateReceipt(db, id, { ...update, draft: setTaxTreatment(restored.draft, "additional") });
+      expect(getReceipt(db, id)).toMatchObject({ revision: 2, status: "confirmed", draft: { taxTreatment: "additional", taxTotalMinor: 19 } });
+    }
+  });
+
   it.each(receiptValidationCases)("preserves create/update validation for $name", ({ change, state, error }) => {
     const draft = validationDraft(change);
     const request: SaveReceiptRequest = { clientMutationId: crypto.randomUUID(), status: "confirmed", draft, attachment: null, extractionId: null };

@@ -45,10 +45,26 @@ Atomic SQLite save + optional original image
 - Store money as integer minor units.
 - Keep quantities and package sizes as exact decimal strings.
 - Never replace printed totals with calculated values.
-- A confirmed purchase must have complete prices, balanced arithmetic, and a known currency with no unresolved currency warning.
+- A confirmed purchase must have complete prices, balanced arithmetic, a known and undisputed currency, and resolved tax and receipt discounts.
 - Drafts may be incomplete or unbalanced.
 - Verification checkboxes record human review only.
 - Always treat raw receipt, OCR, and AI output as untrusted data.
+
+### Reconcile printed amounts (#52)
+
+Use integer minor units throughout. Keep the raw extraction, printed totals and adjustments. Never infer tax treatment from the currency, country or the result that would balance the receipt.
+
+| Evidence | Calculation and review |
+| --- | --- |
+| `lineTotalMinor` | Use the printed line after item discounts. `discountMinor` and item tax details are evidence only. Exclude only explicitly excluded lines. Verification flags never affect amounts. |
+| `taxTotalMinor` | Keep the printed amount. Use the sum of legacy tax rows only if the total is absent. Never also add those rows as adjustments. |
+| `taxTreatment` | With items of 149 and 250 and tax of 19, `included` gives 399 and `additional` gives 418. A nonzero tax with missing, unsupported, derived or disputed treatment needs review. Show `unknown`, leave the calculated total and difference unset and allow a draft. No choice is required for absent or zero tax. |
+| Receipt discounts | Deduct the magnitude of `receiptDiscountMinor` once, or sum the magnitudes of `receipt_discount` rows when the total is absent. A conflicting total requires a correction, clearing the field to use the rows, or explicit confirmation of the displayed total. Bind `discountConfirmation` to both amounts. Imports cannot supply this decision. |
+| Deposits, fees and other adjustments | Add each signed row once. For example, 399 minus a 50 coupon also listed as a discount row, plus 25 deposit and 5 fee, gives 379. |
+
+**Compatibility and rollback.** The existing web audit snapshot and Android draft JSON retain both optional fields in the same transaction as the receipt. Both backup formats already include these snapshots. No SQLite table, migration or backup version change is needed. Already confirmed records without a treatment keep their historical additive calculation and discount precedence on read and restore. No backfill runs. Editing uses current rules and confirmation requires resolving nonzero tax again. Cancelling leaves the stored record unchanged.
+
+Before downgrading, keep a verified backup from the current version and stop writes. Older builds assume additive tax and can misread included tax or reject a new Android backup. Use a pre-change backup in an isolated empty target for the old build, retain later data separately and use the current reader for it. Never overwrite the only copy.
 
 ## Persistence
 
