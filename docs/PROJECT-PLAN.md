@@ -2,7 +2,7 @@
 
 **Decision, 2026-12-25** — Keep the codebase, Git history and existing evidence. Reorganize planning and acceptance first. Refactor a component when a specific user workflow or verified defect warrants it.
 
-**Current focus** — [Phase A](#phase-a--stabilize-capture-and-receipt-data) is underway. [PR #57](https://github.com/Kamitoad/itemly/pull/57) protects the active receipt. The next data checks cover ambiguous quantities and tax treatment. See the [handoff](#handoff).
+**Current focus** — [Phase A](#phase-a--stabilize-capture-and-receipt-data) is underway. Review the [receipt arithmetic rules](ARCHITECTURE.md#reconcile-printed-amounts-52) before building automatic validation. See the [handoff](#handoff).
 
 ## 1. Set the product boundary
 
@@ -75,7 +75,8 @@ Use the [workflow](../WORKFLOW.md), [issue template](../.github/ISSUE_TEMPLATE/w
 ## Handoff
 
 - **Phase A progress.** [PR #49](https://github.com/Kamitoad/itemly/pull/49) establishes the workflow. [PR #57](https://github.com/Kamitoad/itemly/pull/57) implements [#50](https://github.com/Kamitoad/itemly/issues/50) at [9fa9c0d](https://github.com/Kamitoad/itemly/commit/9fa9c0d691fe198d7bf995f59f8d57ddf07417c6). Reuse its rendered regressions and browser evidence. Physical Android Back and picker checks remain with [#31](https://github.com/Kamitoad/itemly/issues/31) and [#47](https://github.com/Kamitoad/itemly/issues/47).
-- **Next for the maintainer.** Start with [#51](https://github.com/Kamitoad/itemly/issues/51) and its comments. Reproduce the ambiguous quantity before changing normalization. [#52](https://github.com/Kamitoad/itemly/issues/52) can proceed independently once the owner confirms tax and legacy behavior. Both feed [#53](https://github.com/Kamitoad/itemly/issues/53). Follow the [dependency map](GITHUB-PLAN.md#m1-dependencies).
+- **Receipt evidence.** [PR #58](https://github.com/Kamitoad/itemly/pull/58) completed [#51](https://github.com/Kamitoad/itemly/issues/51). The warning summary limit is separate in [#60](https://github.com/Kamitoad/itemly/issues/60).
+- **Next for the maintainer.** Review [#52](https://github.com/Kamitoad/itemly/issues/52) against TX1–TX4. The owner approved draft-only handling of unclear nonzero tax, preservation of older confirmed receipts until edited and explicit resolution of conflicting discounts. After acceptance, reuse both quantity and tax fixtures for [#53](https://github.com/Kamitoad/itemly/issues/53). Follow the [dependency map](GITHUB-PLAN.md#m1-dependencies).
 - **Phase B follow-up.** [#54](https://github.com/Kamitoad/itemly/issues/54) F5 covers the JSON import button remaining blocked after replacing an image while the old request is pending. Phase C still requires an owner decision and separate approval for live use.
 - **Separate reviews.** Keep PR [#38](https://github.com/Kamitoad/itemly/pull/38) and the README in PR [#40](https://github.com/Kamitoad/itemly/pull/40) independent. The historical package at 538b70e excludes [#38](https://github.com/Kamitoad/itemly/pull/38). No new installation or recovery has been verified.
 

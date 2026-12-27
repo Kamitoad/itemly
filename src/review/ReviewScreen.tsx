@@ -1,11 +1,18 @@
 import { useMemo, useRef, useState } from "react";
-import { calculateReceipt, createEmptyItem, formatMoney, type ReceiptDraft, type ReceiptItem } from "../../shared/receipt.js";
-import { replaceReceiptItems, updateReceiptItem } from "../../shared/receipt-edit.js";
+import { calculateReceipt, createEmptyItem, formatMoney, taxTreatmentSchema, type ReceiptDraft, type ReceiptItem } from "../../shared/receipt.js";
+import { replaceReceiptItems, setTaxTreatment, updateReceiptItem } from "../../shared/receipt-edit.js";
 import { confirmCurrency, isKnownCurrency, needsCurrencyReview, UNKNOWN_CURRENCY } from "../../shared/currency.js";
 import { AlertIcon, ArrowIcon, BasketIcon, CalculatorIcon, CardIcon, CheckIcon, ReceiptIcon, StoreIcon } from "../components/icons.js";
 import StatusPill from "../components/StatusPill.js";
 import ItemCard from "./ItemCard.js";
 import { Field, SummaryMoney } from "./fields.js";
+
+function adjustmentLabel(row: ReceiptDraft["adjustments"][number]) {
+  if (row.label.toLowerCase() !== row.type) return row.label;
+  if (row.type === "deposit") return "Pfand";
+  if (row.type === "fee") return "Gebühr";
+  return "Sonstiger Betrag";
+}
 
 export default function ReviewScreen({
   draft,
@@ -33,6 +40,8 @@ export default function ReviewScreen({
   const [expandedId, setExpandedId] = useState<string | null>(focusedItemId ?? draft.items[0]?.id ?? null);
   const [removed, setRemoved] = useState<{ item: ReceiptItem; index: number; snapshot: ReceiptDraft } | null>(null);
   const calculations = useMemo(() => calculateReceipt(draft), [draft]);
+  const { taxNeedsReview, discountNeedsReview, discountRowsMinor } = calculations;
+  const { receiptDiscountMinor } = draft;
 
   function canLeaveItem() {
     const invalid = reviewRef.current?.querySelector<HTMLInputElement>("input[data-decimal-input]:invalid");
@@ -47,11 +56,10 @@ export default function ReviewScreen({
   }
 
   function field<K extends keyof ReceiptDraft>(key: K, value: ReceiptDraft[K]) {
-    if (key === "currency") {
-      onChange(confirmCurrency(draft, value as string));
-    } else {
-      onChange({ ...draft, [key]: value, fieldSources: { ...draft.fieldSources, [key]: "user_entered" } });
-    }
+    if (key === "currency") return onChange(confirmCurrency(draft, value as string));
+    const next: ReceiptDraft = { ...draft, [key]: value, fieldSources: { ...draft.fieldSources, [key]: "user_entered" } };
+    if (key === "receiptDiscountMinor") delete next.discountConfirmation;
+    onChange(key === "taxTotalMinor" && !value ? setTaxTreatment(next, "unknown") : next);
   }
 
   function removeItem(id: string) {
@@ -138,11 +146,38 @@ export default function ReviewScreen({
           <SummaryMoney label="Summe der Positionen" value={calculations.itemsTotalMinor} currency={draft.currency} readOnly />
           <SummaryMoney label="Gedruckte Zwischensumme" value={draft.subtotalMinor} currency={draft.currency} onChange={(value) => field("subtotalMinor", value)} />
           <SummaryMoney label="Rabatte auf den Gesamtbon" value={draft.receiptDiscountMinor} currency={draft.currency} onChange={(value) => field("receiptDiscountMinor", value)} />
-          <SummaryMoney label="Steuern (GST/PST)" value={draft.taxTotalMinor} currency={draft.currency} onChange={(value) => field("taxTotalMinor", value)} />
+          {draft.receiptDiscountMinor === null && discountRowsMinor !== null &&
+            <SummaryMoney label="Rabatt aus Bonzeilen" value={discountRowsMinor} currency={draft.currency} readOnly />}
+          {draft.adjustments.filter((row) => row.type !== "receipt_discount").map((row) =>
+            <SummaryMoney key={row.id} label={adjustmentLabel(row)} value={row.amountMinor} currency={draft.currency} readOnly />)}
+          <SummaryMoney label="Steuern" value={draft.taxTotalMinor} currency={draft.currency} onChange={(value) => field("taxTotalMinor", value)} />
+        </div>
+        {discountNeedsReview && receiptDiscountMinor !== null && discountRowsMinor !== null && (
+          <div className="amount-review">
+            <p role="status">Die Rabattzeilen ergeben {formatMoney(discountRowsMinor, draft.currency)}. Prüfe den abweichenden Bonrabatt. Bestätige den Betrag oder leere das Feld, um die Rabattzeilen zu verwenden.</p>
+            <button className="button secondary compact" onClick={() => field("discountConfirmation", {
+              receiptMinor: receiptDiscountMinor, adjustmentsMinor: discountRowsMinor
+            })}>Bonrabatt von {formatMoney(Math.abs(receiptDiscountMinor), draft.currency)} bestätigen</button>
+          </div>
+        )}
+        {!!draft.taxTotalMinor && (
+          <div className="field amount-review">
+            <label htmlFor="tax-treatment">Wie wird die Steuer berechnet?</label>
+            <select id="tax-treatment" value={taxNeedsReview ? "unknown" : draft.taxTreatment} aria-invalid={taxNeedsReview}
+              onChange={(event) => onChange(setTaxTreatment(draft, taxTreatmentSchema.parse(event.target.value)))}>
+              <option value="unknown">Unklar · bitte prüfen</option>
+              <option value="included">Im Preis enthalten</option>
+              <option value="additional">Zusätzlich berechnet</option>
+            </select>
+          </div>
+        )}
+        <div className="summary-rows">
           <SummaryMoney label="Gedruckter Gesamtbetrag" value={draft.totalMinor} currency={draft.currency} onChange={(value) => field("totalMinor", value)} emphasized />
           <SummaryMoney label="Aus Daten berechnet" value={calculations.calculatedTotalMinor} currency={draft.currency} readOnly emphasized />
         </div>
-        {!calculations.isBalanced && (
+        {taxNeedsReview || discountNeedsReview ? (
+          <div className="difference-row"><small>Klärung nötig. Du kannst den Bon als Entwurf speichern.</small></div>
+        ) : !calculations.isBalanced && (
           <div className="difference-row">
             <span>Differenz</span><strong>{formatMoney(calculations.differenceMinor, draft.currency)}</strong>
             <small>{calculations.missingPriceCount > 0 ? `${calculations.missingPriceCount} Position(en) ohne Preis.` : "Prüfe Rabatte, Steuern oder zusätzliche Gebühren."}</small>
