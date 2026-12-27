@@ -5,25 +5,46 @@ export function decimalFieldPaths(index: number, key: "quantity" | "packageSize"
   return [`items[${index}].${key}`, `items.${index}.${key}`, `/items/${index}/${key}`];
 }
 
+// Both import and clearing a correction must respect existing path aliases and limits.
+export function flagDecimalField(paths: string[], fieldSources: ReceiptDraft["fieldSources"], uncertaintyFields: string[]) {
+  const known = paths.filter((path) => Object.hasOwn(fieldSources, path));
+  if (!known.length) known.push(paths[0]);
+  for (const path of known) fieldSources[path] = "uncertain";
+  if (uncertaintyFields.length < 100 && !paths.some((path) => uncertaintyFields.includes(path))) {
+    uncertaintyFields.push(known[0]);
+  }
+}
+
 export function updateReceiptItem(draft: ReceiptDraft, item: ReceiptItem): ReceiptDraft {
   const index = draft.items.findIndex((current) => current.id === item.id);
   if (index < 0) return draft;
   const items = [...draft.items];
   items[index] = item;
-  const corrected = (["quantity", "packageSize"] as const).filter((key) => {
-    const value = item[key];
-    return value !== draft.items[index][key] && value !== null && exactDecimalPattern.test(value);
-  });
-  if (!corrected.length) return { ...draft, items };
-
-  const paths = corrected.flatMap((key) => decimalFieldPaths(index, key));
+  const previous = draft.items[index];
+  if (previous.quantity === item.quantity && previous.packageSize === item.packageSize) return { ...draft, items };
+  const reviewOnClear = new Set(previous.reviewOnClear);
   const fieldSources = { ...draft.fieldSources };
-  for (const path of paths) {
-    if (Object.hasOwn(fieldSources, path)) fieldSources[path] = "user_entered";
+  let uncertaintyFields = [...draft.uncertaintyFields];
+  let uncertainties = item.uncertainties;
+  for (const key of ["quantity", "packageSize"] as const) {
+    const value = item[key];
+    if (value === previous[key]) continue;
+    const paths = decimalFieldPaths(index, key);
+    if (value !== null && exactDecimalPattern.test(value)) {
+      if (previous.uncertainties.includes(key) || paths.some((path) => uncertaintyFields.includes(path) || fieldSources[path] === "uncertain")) {
+        reviewOnClear.add(key);
+      }
+      for (const path of paths) {
+        if (Object.hasOwn(fieldSources, path)) fieldSources[path] = "user_entered";
+      }
+      uncertaintyFields = uncertaintyFields.filter((path) => !paths.includes(path));
+      uncertainties = uncertainties.filter((name) => name !== key);
+    } else if (value === null && reviewOnClear.has(key)) {
+      flagDecimalField(paths, fieldSources, uncertaintyFields);
+      uncertainties = [key, ...uncertainties.filter((name) => name !== key)].slice(0, 20);
+    }
   }
-  const uncertaintyFields = draft.uncertaintyFields.filter((path) => !paths.includes(path));
-  const uncertainties = item.uncertainties.filter((name) => !corrected.some((key) => key === name));
-  items[index] = { ...item, uncertainties };
+  items[index] = { ...item, uncertainties, ...(reviewOnClear.size ? { reviewOnClear: [...reviewOnClear] } : {}) };
   return { ...draft, items, fieldSources, uncertaintyFields };
 }
 

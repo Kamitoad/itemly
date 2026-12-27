@@ -321,6 +321,12 @@ describe("phone-local receipt adapter", () => {
     expect(receipt.draft.items[0]).toMatchObject({ rawName: "TEA RAW", unitPriceMinor: 149, lineTotalMinor: 298, uncertainties: [] });
     expect(receipt.draft.totalMinor).toBe(398);
     expect(receipt.draft.uncertaintyFields).toEqual([]);
+    const cleared = updateReceiptItem(receipt.draft, { ...receipt.draft.items[0], quantity: null });
+    await nativeApi.updateReceipt(id, { clientMutationId: createUuid(), expectedRevision: 2, status: "confirmed", draft: cleared });
+    const restored = (await nativeApi.loadReceipt(id)).receipt.draft;
+    expect(restored.items[0]).toMatchObject({ quantity: null, packageSize: "0.5", uncertainties: ["quantity"] });
+    expect(restored.uncertaintyFields).toEqual(["items[0].quantity"]);
+    expect(restored.fieldSources["items[0].quantity"]).toBe("uncertain");
     expect(state.records[0].extraction_json).toBe(evidence);
   });
 

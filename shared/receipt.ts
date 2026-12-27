@@ -44,6 +44,8 @@ export const receiptItemSchema = z.object({
   notes: nullableText,
   verified: z.boolean(),
   uncertainties: z.array(z.string().max(100)).max(20),
+  // Remember resolved warnings when the user saves and later clears a correction.
+  reviewOnClear: z.array(z.enum(["quantity", "packageSize"])).max(2).optional(),
   source: provenanceSchema,
   excluded: z.boolean()
 });

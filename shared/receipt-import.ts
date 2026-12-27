@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { normalizeCurrency, UNKNOWN_CURRENCY } from "./currency.js";
-import { decimalFieldPaths } from "./receipt-edit.js";
+import { decimalFieldPaths, flagDecimalField } from "./receipt-edit.js";
 import {
   createEmptyDraft,
   createUuid,
@@ -214,13 +214,7 @@ export function normalizeImportedReceipt(extracted: ImportedReceipt): ReceiptDra
       const decimals = { quantity: normalizeDecimal(item.quantity), packageSize: normalizeDecimal(item.packageSize) };
       const invalid = (["quantity", "packageSize"] as const).filter((key) => item[key] !== null && decimals[key] === null);
       for (const key of invalid) {
-        const paths = decimalFieldPaths(index, key);
-        const known = paths.filter((path) => Object.hasOwn(fieldSources, path));
-        if (!known.length) known.push(paths[0]);
-        for (const path of known) fieldSources[path] = "uncertain";
-        if (uncertaintyFields.length < 100 && !known.some((path) => uncertaintyFields.includes(path))) {
-          uncertaintyFields.push(known[0]);
-        }
+        flagDecimalField(decimalFieldPaths(index, key), fieldSources, uncertaintyFields);
       }
       // Always show the local warning, even at the receipt or item warning limit.
       const uncertainties = normalizeItemUncertainties([...invalid, ...item.uncertainties]);

@@ -295,6 +295,7 @@ export function changeReceiptDeleted(db: ReceiptDatabase, id: string, input: Rec
 type Row = Record<string, unknown>;
 
 function mapStoredDraft(receipt: Row, items: Row[], adjustments: Row[], payment: Row | undefined, savedDraft?: ReceiptDraft): ReceiptDraft {
+  const reviewOnClear = new Map(savedDraft?.items.map((item) => [item.id, item.reviewOnClear]));
   return receiptDraftSchema.parse({
     schemaVersion: receipt.schema_version,
     merchantName: receipt.merchant_name_snapshot,
@@ -336,6 +337,7 @@ function mapStoredDraft(receipt: Row, items: Row[], adjustments: Row[], payment:
       notes: item.notes,
       verified: Boolean(item.verified),
       uncertainties: JSON.parse(String(item.uncertainty_fields)),
+      reviewOnClear: reviewOnClear.get(String(item.id)),
       source: item.source,
       excluded: Boolean(item.excluded)
     })),

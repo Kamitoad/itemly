@@ -86,7 +86,7 @@ describe("exact quantities and package sizes", () => {
       const reopened = getReceipt(db, id)!;
       expect(reopened).toMatchObject({ id, revision: 2, status: "confirmed", validationState: "balanced" });
       expect(reopened.draft).toEqual(corrected);
-      expect(reopened.draft.items[index]).toEqual({ ...item, quantity: "2", packageSize: "0.5", source: "user_entered", uncertainties: [] });
+      expect(reopened.draft.items[index]).toEqual({ ...item, quantity: "2", packageSize: "0.5", source: "user_entered", uncertainties: [], reviewOnClear: ["quantity", "packageSize"] });
       expect(reopened.draft.totalMinor).toBe(input.totalMinor);
       expect(reopened.extractions).toEqual(saved.extractions);
     } finally {
@@ -128,9 +128,22 @@ describe("exact quantities and package sizes", () => {
       expect(reopened.draft.items[0]).toEqual(draft.items[1]);
       expect(reopened.draft.items[1]).toMatchObject({ id: draft.items[0].id, quantity: "2", packageSize: "0.5", uncertainties: [] });
       expect(reopened.extractions).toMatchObject([{ id: extractionId, rawResult, uncertaintyFields: draft.uncertaintyFields }]);
+      const cleared = updateReceiptItem(reopened.draft, { ...reopened.draft.items[1], packageSize: null });
+      updateReceipt(db, id, { clientMutationId: crypto.randomUUID(), status: "draft", draft: cleared, expectedRevision: 2 });
+      const restored = getReceipt(db, id)!;
+      expect(restored.draft.items[1]).toMatchObject({ id: draft.items[0].id, quantity: "2", packageSize: null, uncertainties: ["packageSize"] });
+      expect(restored.draft.uncertaintyFields).toEqual(["items.0.sku", "/items/1/packageSize"]);
+      expect(restored.draft.fieldSources["/items/1/packageSize"]).toBe("uncertain");
+      expect(restored.extractions).toEqual(saved.extractions);
     } finally {
       db.close();
     }
+  });
+
+  it("keeps optional decimals optional when a manual value is cleared", () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({ currency: "EUR", items: [{ rawName: "A" }] }));
+    const edited = updateReceiptItem(draft, { ...draft.items[0], quantity: "1" });
+    expect(updateReceiptItem(edited, { ...edited.items[0], quantity: null })).toEqual(draft);
   });
 
   it("flags only the affected field and preserves existing warnings without duplicates", () => {

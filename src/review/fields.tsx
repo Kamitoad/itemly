@@ -45,6 +45,16 @@ export function DecimalField({ label, value, uncertain, onChange }: {
       placeholder={uncertain ? "Bitte prüfen" : "Unbekannt"}
       aria-invalid={invalid} aria-describedby={invalid && showError ? errorId : undefined}
       ref={(input) => input?.setCustomValidity(invalid ? message : "")}
+      onPaste={(event) => {
+        // Single-line inputs strip line breaks before onChange can validate them.
+        const pasted = event.clipboardData.getData("text/plain");
+        if (!/[\r\n]/.test(pasted)) return;
+        event.preventDefault();
+        const { value, selectionStart, selectionEnd } = event.currentTarget;
+        const visible = pasted.replace(/\r\n?|\n/g, "↵");
+        setText(value.slice(0, selectionStart ?? value.length) + visible + value.slice(selectionEnd ?? value.length));
+        setShowError(true);
+      }}
       onChange={(event) => setText(event.target.value)} onBlur={commit} onInvalid={() => setShowError(true)} />
     {invalid && showError && <small id={errorId} className="money-input-error" role="alert">{message}</small>}
   </label>;

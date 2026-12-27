@@ -181,6 +181,39 @@ describe("rendered receipt review", () => {
     expect(saved.draft.items[0]).toMatchObject({ quantity: "2", packageSize: "0.500001", uncertainties: [], rawName: "TEE", lineTotalMinor: 149 });
   });
 
+  it.each([["Menge", "2\n0.5"], ["Packungsgröße", "2\r\n0.5"]])("blocks multiline paste in %s before the browser joins digits", async (label, text) => {
+    const { user } = await openImportedReview();
+    const input = screen.getByLabelText(label) as HTMLInputElement;
+    await user.click(input);
+    await user.keyboard("{Control>}a{/Control}");
+    await user.paste(text);
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(api.saveReceipt).not.toHaveBeenCalled();
+    expect(input.checkValidity()).toBe(false);
+    expect(input.value).not.toBe("20.5");
+    await user.clear(input);
+    await user.paste("0,500001");
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(vi.mocked(api.saveReceipt).mock.calls[0][0].draft.items[0][label === "Menge" ? "quantity" : "packageSize"]).toBe("0.500001");
+  });
+
+  it("restores the original warning after clearing a committed correction", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", totalMinor: 100, items: [{ rawName: "RAW", quantity: "-1", lineTotalMinor: 100 }]
+    }));
+    const { user } = await openImportedReview(draft);
+    const quantity = screen.getByLabelText("Menge");
+    await user.type(quantity, "2");
+    await user.tab();
+    expect(quantity.getAttribute("placeholder")).toBe("Unbekannt");
+    await user.clear(quantity);
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    const saved = vi.mocked(api.saveReceipt).mock.calls[0][0].draft;
+    expect(saved.items[0]).toMatchObject({ quantity: null, uncertainties: ["quantity"] });
+    expect(saved.uncertaintyFields).toEqual(["items[0].quantity"]);
+    expect(saved.fieldSources["items[0].quantity"]).toBe("uncertain");
+  });
+
   it("allows clearing an invalid paste without resolving the original warning", async () => {
     const { draft } = parsePastedReceiptJson(JSON.stringify({
       currency: "EUR", totalMinor: 100, items: [{ rawName: "RAW", quantity: "-1", lineTotalMinor: 100 }]
