@@ -5,6 +5,7 @@ export default function StatusPill({ calculations, uncertaintyCount, currencyNee
   const ready = calculations.isBalanced && !currencyNeedsReview;
   const tone = ready ? "success" : calculations.missingPriceCount > 0 ? "incomplete" : "warning";
   const title = calculations.isBalanced ? currencyNeedsReview ? "Währung prüfen" : "Beträge stimmen überein" : calculations.missingPriceCount > 0 ? "Unvollständige Daten" : "Prüfung erforderlich";
-  const hint = currencyNeedsReview ? "Währung auswählen oder bestätigen" : uncertaintyCount ? `${uncertaintyCount} unsichere Felder` : calculations.isBalanced ? "Bereit zum Speichern" : "Gedruckte und berechnete Summe unterscheiden sich";
+  const uncertaintyHint = uncertaintyCount === 1 ? "1 unsicheres Feld" : `${uncertaintyCount} unsichere Felder`;
+  const hint = currencyNeedsReview ? "Währung auswählen oder bestätigen" : uncertaintyCount ? uncertaintyHint : calculations.isBalanced ? "Bereit zum Speichern" : "Gedruckte und berechnete Summe unterscheiden sich";
   return <div className={`status-pill ${tone} ${compact ? "compact" : ""}`}>{ready ? <CheckIcon /> : <AlertIcon />}<span><strong>{title}</strong>{!compact && <small>{hint}</small>}</span></div>;
 }

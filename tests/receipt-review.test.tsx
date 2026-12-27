@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import userEvent from "@testing-library/user-event";
 import App from "../src/App.js";
 import * as api from "../src/api.js";
+import { parsePastedReceiptJson } from "../shared/receipt-import.js";
 import { calculateReceipt, createEmptyDraft, createEmptyItem, createUuid, type ReceiptDraft } from "../shared/receipt.js";
 import type { StoredReceipt } from "../src/api.js";
 
@@ -148,6 +149,33 @@ describe("rendered receipt review", () => {
     expect(await screen.findByText("Datenbank nicht verfügbar")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Originalbild nicht verfügbar" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Deine Bons" })).toBeTruthy();
+  });
+
+  it("resolves only the corrected decimal warning and keeps the source extraction", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", totalMinor: 298, uncertaintyFields: ["items.0.quantity", "/items/0/packageSize", "items[0].sku"],
+      items: [{ rawName: "TEA RAW", quantity: "2 x 0.5", packageSize: "-1", unitPriceMinor: 149, lineTotalMinor: 298, uncertainties: ["sku"] }]
+    }));
+    const { user, extractionId } = await openImportedReview(draft);
+    expect(screen.getByText("3 unsichere Felder")).toBeTruthy();
+    expect(screen.getByLabelText("Menge").getAttribute("placeholder")).toBe("Bitte prüfen");
+    await user.type(screen.getByLabelText("Menge"), "2");
+    expect(screen.getByText("2 unsichere Felder")).toBeTruthy();
+    expect(screen.getByLabelText("Packungsgröße").getAttribute("placeholder")).toBe("Bitte prüfen");
+    await user.type(screen.getByLabelText("Packungsgröße"), "0,500001");
+    expect(screen.getByText("1 unsicheres Feld")).toBeTruthy();
+    expect(api.saveReceipt).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(api.saveReceipt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      extractionId, status: "draft", draft: expect.objectContaining({
+        totalMinor: 298, uncertaintyFields: ["items[0].sku"],
+        fieldSources: expect.objectContaining({ "items.0.quantity": "user_entered", "/items/0/packageSize": "user_entered" }),
+        items: [expect.objectContaining({
+          rawName: "TEA RAW", quantity: "2", packageSize: "0.500001", unitPriceMinor: 149, lineTotalMinor: 298,
+          source: "user_entered", verified: false, uncertainties: ["sku"]
+        })]
+      })
+    }));
   });
 
   it.each(["Stückpreis", "Positionssumme", "Gedruckte Zwischensumme", "Rabatte auf den Gesamtbon", "Steuern (GST/PST)", "Gedruckter Gesamtbetrag"])("preserves partial input and caret in %s through parent updates", async (label) => {

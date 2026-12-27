@@ -32,9 +32,9 @@ export default function ItemCard({ item, index, currency, expanded, onToggle, on
           <div className="field-grid">
             <Field label="Produktname" value={item.normalizedName} placeholder="Produktname" onChange={(value) => set("normalizedName", value ?? "")} wide />
             <Field label="Beschreibung" value={item.description} placeholder="Optional" onChange={(value) => set("description", value)} wide />
-            <Field label="Menge" inputMode="decimal" value={item.quantity} placeholder="Unbekannt" onChange={(value) => set("quantity", decimalOrPrevious(value, item.quantity))} />
+            <Field label="Menge" inputMode="decimal" value={item.quantity} placeholder={item.uncertainties.includes("quantity") ? "Bitte prüfen" : "Unbekannt"} onChange={(value) => set("quantity", decimalOrPrevious(value, item.quantity))} />
             <Field label="Mengeneinheit" value={item.quantityUnit} placeholder="z. B. Stück" onChange={(value) => set("quantityUnit", value)} />
-            <Field label="Packungsgröße" inputMode="decimal" value={item.packageSize} placeholder="Unbekannt" onChange={(value) => set("packageSize", decimalOrPrevious(value, item.packageSize))} />
+            <Field label="Packungsgröße" inputMode="decimal" value={item.packageSize} placeholder={item.uncertainties.includes("packageSize") ? "Bitte prüfen" : "Unbekannt"} onChange={(value) => set("packageSize", decimalOrPrevious(value, item.packageSize))} />
             <Field label="Packungseinheit" value={item.packageUnit} placeholder="z. B. g" onChange={(value) => set("packageUnit", value)} />
             <MoneyField label="Stückpreis" value={item.unitPriceMinor} currency={currency} onChange={(value) => set("unitPriceMinor", value)} />
             <MoneyField label="Positionssumme" value={item.lineTotalMinor} currency={currency} onChange={(value) => set("lineTotalMinor", value)} />

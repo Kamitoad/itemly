@@ -12,6 +12,8 @@ export const provenanceSchema = z.enum([
 
 const nullableText = z.string().trim().max(500).nullable();
 const nullableMoney = z.number().int().safe().nullable();
+export const exactDecimalPattern = /^\d+(?:\.\d{1,6})?$/;
+const nullableDecimal = z.string().regex(exactDecimalPattern).nullable();
 
 export const receiptItemSchema = z.object({
   id: z.string().uuid(),
@@ -22,9 +24,9 @@ export const receiptItemSchema = z.object({
   brand: nullableText,
   sku: nullableText,
   plu: nullableText,
-  quantity: z.string().regex(/^\d+(?:\.\d{1,6})?$/).nullable(),
+  quantity: nullableDecimal,
   quantityUnit: nullableText,
-  packageSize: z.string().regex(/^\d+(?:\.\d{1,6})?$/).nullable(),
+  packageSize: nullableDecimal,
   packageUnit: nullableText,
   unitPriceMinor: nullableMoney,
   lineTotalMinor: nullableMoney,

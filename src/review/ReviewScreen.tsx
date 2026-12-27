@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { calculateReceipt, createEmptyItem, formatMoney, type ReceiptDraft, type ReceiptItem } from "../../shared/receipt.js";
-import { replaceReceiptItems } from "../../shared/receipt-edit.js";
+import { replaceReceiptItems, updateReceiptItem } from "../../shared/receipt-edit.js";
 import { confirmCurrency, isKnownCurrency, needsCurrencyReview, UNKNOWN_CURRENCY } from "../../shared/currency.js";
 import { AlertIcon, ArrowIcon, BasketIcon, CalculatorIcon, CardIcon, CheckIcon, ReceiptIcon, StoreIcon } from "../components/icons.js";
 import StatusPill from "../components/StatusPill.js";
@@ -46,10 +46,6 @@ export default function ReviewScreen({
     } else {
       onChange({ ...draft, [key]: value, fieldSources: { ...draft.fieldSources, [key]: "user_entered" } });
     }
-  }
-
-  function updateItem(id: string, item: ReceiptItem) {
-    onChange({ ...draft, items: draft.items.map((current) => current.id === id ? item : current) });
   }
 
   function removeItem(id: string) {
@@ -112,7 +108,7 @@ export default function ReviewScreen({
               currency={draft.currency}
               expanded={expandedId === item.id}
               onToggle={() => setExpandedId(expandedId === item.id ? null : item.id)}
-              onChange={(changed) => updateItem(item.id, changed)}
+              onChange={(changed) => onChange(updateReceiptItem(draft, changed))}
               onRemove={() => removeItem(item.id)}
             />
           ))}

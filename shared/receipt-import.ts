@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { normalizeCurrency, UNKNOWN_CURRENCY } from "./currency.js";
+import { decimalFieldPaths } from "./receipt-edit.js";
 import {
   createEmptyDraft,
   createUuid,
+  exactDecimalPattern,
   receiptDraftSchema,
   type Provenance,
   type ReceiptDraft
@@ -140,8 +142,9 @@ export const chatGptReceiptPrompt = [
 
 function normalizeDecimal(value: string | null): string | null {
   if (value === null) return null;
-  const normalized = value.replace(",", ".").replace(/[^0-9.]/g, "");
-  return /^\d+(?:\.\d{1,6})?$/.test(normalized) ? normalized : null;
+  // Keep the original in rawResult. Stripping signs or units can invent a different quantity.
+  const normalized = value.trim().replace(",", ".");
+  return exactDecimalPattern.test(normalized) ? normalized : null;
 }
 
 function validDate(value: string | null): string | null {
@@ -215,13 +218,24 @@ export function normalizeImportedReceipt(extracted: ImportedReceipt): ReceiptDra
     purchasedTime: validTime(extracted.purchasedTime),
     taxTotalMinor: extracted.taxTotalMinor ?? derivedTaxTotal,
     items: extracted.items.map((item, index) => {
-      const uncertainties = normalizeItemUncertainties(item.uncertainties);
+      const decimals = { quantity: normalizeDecimal(item.quantity), packageSize: normalizeDecimal(item.packageSize) };
+      const invalid = (["quantity", "packageSize"] as const).filter((key) => item[key] !== null && decimals[key] === null);
+      for (const key of invalid) {
+        const paths = decimalFieldPaths(index, key);
+        const known = paths.filter((path) => Object.hasOwn(fieldSources, path));
+        if (!known.length) known.push(paths[0]);
+        for (const path of known) fieldSources[path] = "uncertain";
+        if (uncertaintyFields.length < 100 && !known.some((path) => uncertaintyFields.includes(path))) {
+          uncertaintyFields.push(known[0]);
+        }
+      }
+      // Always show the local warning, even at the receipt or item warning limit.
+      const uncertainties = normalizeItemUncertainties([...invalid, ...item.uncertainties]);
       return {
         ...item,
+        ...decimals,
         id: createUuid(),
         lineNumber: item.lineNumber ?? index + 1,
-        quantity: normalizeDecimal(item.quantity),
-        packageSize: normalizeDecimal(item.packageSize),
         uncertainties,
         verified: false,
         source: uncertainties.length > 0 ? "uncertain" : "extracted",
