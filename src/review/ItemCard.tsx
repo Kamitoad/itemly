@@ -1,6 +1,6 @@
 import { formatMoney, type ReceiptItem } from "../../shared/receipt.js";
 import { AlertIcon, CheckIcon, ChevronIcon } from "../components/icons.js";
-import { Field, MoneyField } from "./fields.js";
+import { DecimalField, Field, MoneyField } from "./fields.js";
 
 export default function ItemCard({ item, index, currency, expanded, onToggle, onChange, onRemove }: {
   item: ReceiptItem;
@@ -32,9 +32,9 @@ export default function ItemCard({ item, index, currency, expanded, onToggle, on
           <div className="field-grid">
             <Field label="Produktname" value={item.normalizedName} placeholder="Produktname" onChange={(value) => set("normalizedName", value ?? "")} wide />
             <Field label="Beschreibung" value={item.description} placeholder="Optional" onChange={(value) => set("description", value)} wide />
-            <Field label="Menge" inputMode="decimal" value={item.quantity} placeholder="Unbekannt" onChange={(value) => set("quantity", decimalOrPrevious(value, item.quantity))} />
+            <DecimalField label="Menge" value={item.quantity} uncertain={item.uncertainties.includes("quantity")} onChange={(value) => set("quantity", value)} />
             <Field label="Mengeneinheit" value={item.quantityUnit} placeholder="z. B. Stück" onChange={(value) => set("quantityUnit", value)} />
-            <Field label="Packungsgröße" inputMode="decimal" value={item.packageSize} placeholder="Unbekannt" onChange={(value) => set("packageSize", decimalOrPrevious(value, item.packageSize))} />
+            <DecimalField label="Packungsgröße" value={item.packageSize} uncertain={item.uncertainties.includes("packageSize")} onChange={(value) => set("packageSize", value)} />
             <Field label="Packungseinheit" value={item.packageUnit} placeholder="z. B. g" onChange={(value) => set("packageUnit", value)} />
             <MoneyField label="Stückpreis" value={item.unitPriceMinor} currency={currency} onChange={(value) => set("unitPriceMinor", value)} />
             <MoneyField label="Positionssumme" value={item.lineTotalMinor} currency={currency} onChange={(value) => set("lineTotalMinor", value)} />
@@ -48,10 +48,4 @@ export default function ItemCard({ item, index, currency, expanded, onToggle, on
       )}
     </article>
   );
-}
-
-function decimalOrPrevious(value: string | null, previous: string | null): string | null {
-  if (value === null) return null;
-  const normalized = value.replace(",", ".");
-  return /^\d+(?:\.\d{0,6})?$/.test(normalized) ? normalized : previous;
 }

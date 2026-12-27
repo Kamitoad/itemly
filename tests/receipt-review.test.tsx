@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import userEvent from "@testing-library/user-event";
 import App from "../src/App.js";
 import * as api from "../src/api.js";
+import { parsePastedReceiptJson } from "../shared/receipt-import.js";
 import { calculateReceipt, createEmptyDraft, createEmptyItem, createUuid, type ReceiptDraft } from "../shared/receipt.js";
 import type { StoredReceipt } from "../src/api.js";
 
@@ -148,6 +149,133 @@ describe("rendered receipt review", () => {
     expect(await screen.findByText("Datenbank nicht verfügbar")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Originalbild nicht verfügbar" })).toBeNull();
     expect(screen.getByRole("heading", { name: "Deine Bons" })).toBeTruthy();
+  });
+
+  it("keeps invalid decimal keystrokes visible and blocks saving until the full input is valid", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", totalMinor: 149,
+      items: [{ rawName: "TEE", quantity: "-1", packageSize: "2 x 0.5", lineTotalMinor: 149 }]
+    }));
+    const { user, extractionId } = await openImportedReview(draft);
+    const quantity = screen.getByLabelText("Menge") as HTMLInputElement;
+    const size = screen.getByLabelText("Packungsgröße") as HTMLInputElement;
+    await user.type(quantity, "-1");
+    await user.type(size, "2 x 0.5");
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect.soft(quantity.value).toBe("-1");
+    expect.soft(size.value).toBe("2 x 0.5");
+    expect(api.saveReceipt).not.toHaveBeenCalled();
+    expect(screen.getByText("2 unsichere Felder")).toBeTruthy();
+    expect(quantity.checkValidity()).toBe(false);
+    expect(size.checkValidity()).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Fertig" }));
+    await user.click(screen.getByRole("button", { name: /Weiter/ }));
+    expect(screen.getByLabelText("Menge")).toBe(quantity);
+    await replace(user, quantity, "2");
+    await replace(user, size, "0,500001");
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(api.saveReceipt).toHaveBeenCalledOnce();
+    const saved = vi.mocked(api.saveReceipt).mock.calls[0][0];
+    expect(saved.extractionId).toBe(extractionId);
+    expect(saved.draft.uncertaintyFields).toEqual([]);
+    expect(saved.draft.items[0]).toMatchObject({ quantity: "2", packageSize: "0.500001", uncertainties: [], rawName: "TEE", lineTotalMinor: 149 });
+  });
+
+  it.each([["Menge", "2\n0.5"], ["Packungsgröße", "2\r\n0.5"]])("blocks multiline paste in %s before the browser joins digits", async (label, text) => {
+    const { user } = await openImportedReview();
+    const input = screen.getByLabelText(label) as HTMLInputElement;
+    await user.click(input);
+    await user.keyboard("{Control>}a{/Control}");
+    await user.paste(text);
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(api.saveReceipt).not.toHaveBeenCalled();
+    expect(input.checkValidity()).toBe(false);
+    expect(input.value).not.toBe("20.5");
+    await user.clear(input);
+    await user.paste("0,500001");
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(vi.mocked(api.saveReceipt).mock.calls[0][0].draft.items[0][label === "Menge" ? "quantity" : "packageSize"]).toBe("0.500001");
+  });
+
+  it("restores the original warning after clearing a committed correction", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", totalMinor: 100, items: [{ rawName: "RAW", quantity: "-1", lineTotalMinor: 100 }]
+    }));
+    const { user } = await openImportedReview(draft);
+    const quantity = screen.getByLabelText("Menge");
+    await user.type(quantity, "2");
+    await user.tab();
+    expect(quantity.getAttribute("placeholder")).toBe("Unbekannt");
+    await user.clear(quantity);
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    const saved = vi.mocked(api.saveReceipt).mock.calls[0][0].draft;
+    expect(saved.items[0]).toMatchObject({ quantity: null, uncertainties: ["quantity"] });
+    expect(saved.uncertaintyFields).toEqual(["items[0].quantity"]);
+    expect(saved.fieldSources["items[0].quantity"]).toBe("uncertain");
+  });
+
+  it("allows clearing an invalid paste without resolving the original warning", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", totalMinor: 100, items: [{ rawName: "RAW", quantity: "-1", lineTotalMinor: 100 }]
+    }));
+    const { user } = await openImportedReview(draft);
+    const quantity = screen.getByLabelText("Menge") as HTMLInputElement;
+    await user.click(quantity);
+    await user.paste("1.234,56");
+    await user.tab();
+    expect(quantity.value).toBe("1.234,56");
+    expect(screen.getByRole("alert").textContent).toContain("höchstens sechs Nachkommastellen");
+    await user.clear(quantity);
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    const saved = vi.mocked(api.saveReceipt).mock.calls[0][0].draft;
+    expect(saved.items[0]).toMatchObject({ quantity: null, uncertainties: ["quantity"], source: "uncertain" });
+    expect(saved.uncertaintyFields).toEqual(["items[0].quantity"]);
+    expect(saved.fieldSources["items[0].quantity"]).toBe("uncertain");
+  });
+
+  it("does not commit a valid prefix, a stale value or a truncated decimal when switching items", async () => {
+    const { user } = await openImportedReview();
+    const quantity = screen.getByLabelText("Menge") as HTMLInputElement;
+    await replace(user, quantity, "1,");
+    expect(quantity.value).toBe("1,");
+    await user.type(quantity, "0000001");
+    await user.click(screen.getByRole("button", { name: /＋ Artikel/ }));
+    expect(screen.getByLabelText("Menge")).toBe(quantity);
+    expect(quantity.value).toBe("1,0000001");
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(api.saveReceipt).not.toHaveBeenCalled();
+    await user.clear(quantity);
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(vi.mocked(api.saveReceipt).mock.calls[0][0].draft.items[0].quantity).toBeNull();
+  });
+
+  it("resolves only the corrected decimal warning and keeps the source extraction", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", totalMinor: 298, uncertaintyFields: ["items.0.quantity", "/items/0/packageSize", "items[0].sku"],
+      items: [{ rawName: "TEA RAW", quantity: "2 x 0.5", packageSize: "-1", unitPriceMinor: 149, lineTotalMinor: 298, uncertainties: ["sku"] }]
+    }));
+    const { user, extractionId } = await openImportedReview(draft);
+    expect(screen.getByText("3 unsichere Felder")).toBeTruthy();
+    expect(screen.getByLabelText("Menge").getAttribute("placeholder")).toBe("Bitte prüfen");
+    await user.type(screen.getByLabelText("Menge"), "2");
+    await user.tab();
+    expect(screen.getByText("2 unsichere Felder")).toBeTruthy();
+    expect(screen.getByLabelText("Packungsgröße").getAttribute("placeholder")).toBe("Bitte prüfen");
+    await user.type(screen.getByLabelText("Packungsgröße"), "0,500001");
+    await user.tab();
+    expect(screen.getByText("1 unsicheres Feld")).toBeTruthy();
+    expect(api.saveReceipt).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(api.saveReceipt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      extractionId, status: "draft", draft: expect.objectContaining({
+        totalMinor: 298, uncertaintyFields: ["items[0].sku"],
+        fieldSources: expect.objectContaining({ "items.0.quantity": "user_entered", "/items/0/packageSize": "user_entered" }),
+        items: [expect.objectContaining({
+          rawName: "TEA RAW", quantity: "2", packageSize: "0.500001", unitPriceMinor: 149, lineTotalMinor: 298,
+          source: "user_entered", verified: false, uncertainties: ["sku"]
+        })]
+      })
+    }));
   });
 
   it.each(["Stückpreis", "Positionssumme", "Gedruckte Zwischensumme", "Rabatte auf den Gesamtbon", "Steuern (GST/PST)", "Gedruckter Gesamtbetrag"])("preserves partial input and caret in %s through parent updates", async (label) => {

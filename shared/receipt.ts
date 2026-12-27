@@ -12,6 +12,15 @@ export const provenanceSchema = z.enum([
 
 const nullableText = z.string().trim().max(500).nullable();
 const nullableMoney = z.number().int().safe().nullable();
+export const exactDecimalPattern = /^\d+(?:\.\d{1,6})?$/;
+const nullableDecimal = z.string().regex(exactDecimalPattern).nullable();
+
+// Validate the whole string. Stripping signs or units can invent a different quantity.
+export function normalizeDecimal(value: string | null): string | null {
+  if (value === null) return null;
+  const normalized = value.trim().replace(",", ".");
+  return exactDecimalPattern.test(normalized) ? normalized : null;
+}
 
 export const receiptItemSchema = z.object({
   id: z.string().uuid(),
@@ -22,9 +31,9 @@ export const receiptItemSchema = z.object({
   brand: nullableText,
   sku: nullableText,
   plu: nullableText,
-  quantity: z.string().regex(/^\d+(?:\.\d{1,6})?$/).nullable(),
+  quantity: nullableDecimal,
   quantityUnit: nullableText,
-  packageSize: z.string().regex(/^\d+(?:\.\d{1,6})?$/).nullable(),
+  packageSize: nullableDecimal,
   packageUnit: nullableText,
   unitPriceMinor: nullableMoney,
   lineTotalMinor: nullableMoney,
@@ -35,6 +44,8 @@ export const receiptItemSchema = z.object({
   notes: nullableText,
   verified: z.boolean(),
   uncertainties: z.array(z.string().max(100)).max(20),
+  // Remember resolved warnings when the user saves and later clears a correction.
+  reviewOnClear: z.array(z.enum(["quantity", "packageSize"])).max(2).optional(),
   source: provenanceSchema,
   excluded: z.boolean()
 });

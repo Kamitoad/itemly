@@ -1,8 +1,10 @@
 import { z } from "zod";
 import { normalizeCurrency, UNKNOWN_CURRENCY } from "./currency.js";
+import { decimalFieldPaths, flagDecimalField } from "./receipt-edit.js";
 import {
   createEmptyDraft,
   createUuid,
+  normalizeDecimal,
   receiptDraftSchema,
   type Provenance,
   type ReceiptDraft
@@ -138,12 +140,6 @@ export const chatGptReceiptPrompt = [
   `Nutze exakt diese Struktur: ${JSON.stringify(receiptImportShape, null, 2)}`
 ].join("\n\n");
 
-function normalizeDecimal(value: string | null): string | null {
-  if (value === null) return null;
-  const normalized = value.replace(",", ".").replace(/[^0-9.]/g, "");
-  return /^\d+(?:\.\d{1,6})?$/.test(normalized) ? normalized : null;
-}
-
 function validDate(value: string | null): string | null {
   return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
 }
@@ -215,13 +211,18 @@ export function normalizeImportedReceipt(extracted: ImportedReceipt): ReceiptDra
     purchasedTime: validTime(extracted.purchasedTime),
     taxTotalMinor: extracted.taxTotalMinor ?? derivedTaxTotal,
     items: extracted.items.map((item, index) => {
-      const uncertainties = normalizeItemUncertainties(item.uncertainties);
+      const decimals = { quantity: normalizeDecimal(item.quantity), packageSize: normalizeDecimal(item.packageSize) };
+      const invalid = (["quantity", "packageSize"] as const).filter((key) => item[key] !== null && decimals[key] === null);
+      for (const key of invalid) {
+        flagDecimalField(decimalFieldPaths(index, key), fieldSources, uncertaintyFields);
+      }
+      // Always show the local warning, even at the receipt or item warning limit.
+      const uncertainties = normalizeItemUncertainties([...invalid, ...item.uncertainties]);
       return {
         ...item,
+        ...decimals,
         id: createUuid(),
         lineNumber: item.lineNumber ?? index + 1,
-        quantity: normalizeDecimal(item.quantity),
-        packageSize: normalizeDecimal(item.packageSize),
         uncertainties,
         verified: false,
         source: uncertainties.length > 0 ? "uncertain" : "extracted",

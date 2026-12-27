@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DatabaseSync } from "node:sqlite";
 import { calculateReceipt, createEmptyDraft, createEmptyItem, createUuid } from "../shared/receipt.js";
 import { applyCurrencyPreference, confirmCurrency } from "../shared/currency.js";
+import { updateReceiptItem } from "../shared/receipt-edit.js";
 import { parseNativeBackup } from "../shared/native-backup.js";
 import { receiptValidationCases, validationDraft } from "./receipt-validation-cases.js";
 
@@ -298,6 +299,37 @@ describe("phone-local receipt adapter", () => {
     expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
     expect((await nativeApi.loadReceipt(saved.id)).receipt).toMatchObject({ revision: 2, draft: { notes: "first" } });
   });
+  it("keeps exact decimals and original ambiguous input through local draft, correction and reopen", async () => {
+    const input = {
+      currency: "EUR", totalMinor: 398, items: [
+        { rawName: "TEA RAW", quantity: "2 x 0.5", packageSize: "-1", unitPriceMinor: 149, lineTotalMinor: 298 },
+        { rawName: "COFFEE RAW", quantity: "1.000001", packageSize: "1,5", lineTotalMinor: 100 }
+      ]
+    };
+    const { draft, extraction } = await nativeApi.importChatGptReceipt(JSON.stringify(input), null);
+    const { id } = await nativeApi.saveReceipt({ clientMutationId: createUuid(), status: "draft", draft, attachment: null, extractionId: extraction.id });
+    const original = (await nativeApi.loadReceipt(id)).receipt.draft;
+    expect(original.items[0]).toMatchObject({ quantity: null, packageSize: null, source: "uncertain", uncertainties: ["quantity", "packageSize"] });
+    expect(original.items[1]).toMatchObject({ quantity: "1.000001", packageSize: "1.5", uncertainties: [] });
+    const evidence = state.records[0].extraction_json!;
+    expect(JSON.parse(evidence).rawResult).toEqual(input);
+
+    const corrected = updateReceiptItem(original, { ...original.items[0], quantity: "2", packageSize: "0.5", source: "user_entered" });
+    await nativeApi.updateReceipt(id, { clientMutationId: createUuid(), expectedRevision: 1, status: "confirmed", draft: corrected });
+    const { receipt } = await nativeApi.loadReceipt(id);
+    expect(receipt.draft).toEqual(corrected);
+    expect(receipt.draft.items[0]).toMatchObject({ rawName: "TEA RAW", unitPriceMinor: 149, lineTotalMinor: 298, uncertainties: [] });
+    expect(receipt.draft.totalMinor).toBe(398);
+    expect(receipt.draft.uncertaintyFields).toEqual([]);
+    const cleared = updateReceiptItem(receipt.draft, { ...receipt.draft.items[0], quantity: null });
+    await nativeApi.updateReceipt(id, { clientMutationId: createUuid(), expectedRevision: 2, status: "confirmed", draft: cleared });
+    const restored = (await nativeApi.loadReceipt(id)).receipt.draft;
+    expect(restored.items[0]).toMatchObject({ quantity: null, packageSize: "0.5", uncertainties: ["quantity"] });
+    expect(restored.uncertaintyFields).toEqual(["items[0].quantity"]);
+    expect(restored.fieldSources["items[0].quantity"]).toBe("uncertain");
+    expect(state.records[0].extraction_json).toBe(evidence);
+  });
+
   it("updates item CRUD without duplicating the receipt and rejects stale edits", async () => {
     const imported = await nativeApi.importChatGptReceipt('{"currency":"CAD","totalMinor":100,"items":[{"rawName":"ORIGINAL","lineTotalMinor":100}]}', null);
     const saved = await nativeApi.saveReceipt({ clientMutationId: createUuid(), status: "confirmed", draft: imported.draft, attachment: null, extractionId: imported.extraction.id });
