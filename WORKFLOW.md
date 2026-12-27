@@ -6,9 +6,21 @@ Start with the [product goal](docs/PROJECT-PLAN.md), [project rules](AGENTS.md) 
 
 1. **Backlog.** Search existing issues and PRs first. A one-sentence problem and an example are enough for an idea. Record decisions in the issue. Reserve the PR for the change and its evidence. Use an [architecture decision](docs/decisions/) for durable trade-offs.
 2. **Ready.** Agree on one user outcome, target runtime, owner, exclusions, dependencies and observable checks. Give each mandatory requirement a stable ID. Map each to a test or a manual step with an expected result. Include failure and recovery where relevant. Resolve material unknowns before building. Record reversible assumptions. Keep at most a few candidates ready. For an existing checklist, retain its wording and use the numbered rows in the [backlog review](docs/BACKLOG-REVIEW.md) as stable IDs. Give later checks a distinct prefix.
-3. **In progress.** Use one working conversation per coherent change. Inspect existing patterns across the affected workflow. Reproduce a defect first where possible. Implement the smallest independently testable change, including the appropriate tests. Keep unrelated edits out of the diff.
+3. **In progress.** Use one working conversation per coherent change. Inspect existing patterns across the affected workflow. For data changes, [check test coverage](#test-coverage-for-data-changes) before implementation. Reproduce a defect first where possible. Implement the smallest independently testable change, including the appropriate tests. Keep unrelated edits out of the diff.
 4. **Review.** Run `pnpm check` and `pnpm build`. Compare against the original issue, including later decisions. Use the [PR template](.github/pull_request_template.md). For each ID record **Passed**, **Failed** or **Unverified**, with the target, check and evidence. A missing check remains unverified. Use `Refs #N` while any required check is pending or the PR covers only part of an issue.
 5. **Done.** Every mandatory check has passed on its required target and the agreed change has landed. Update the issue with the decision and evidence. Track delivery separately unless the issue requires it. Do not merge, publish, sign or distribute a build without the owner's instruction.
+
+## Test coverage for data changes
+
+Before coding, map the relevant paths below to the issue's acceptance IDs. For each, identify a concrete input, the expected outcome and a test or manual check. Reuse existing tests where they cover that behavior.
+
+- **Input paths.** Which routes can supply or change the value? Check typing, paste, automatic extraction and restored data where applicable.
+- **Edge cases.** What should happen with missing, partial, ambiguous, invalid or out-of-range input?
+- **Editing.** What happens during correction, clearing, cancellation, undo and re-entry? Try a valid prefix followed by invalid characters.
+- **Persistence.** After saving, sorting and reopening, do values, warnings and source evidence still belong to the same record? Check stable IDs when row order changes.
+- **Side effects.** Which unrelated items, totals, original values or existing workflows must remain unchanged? Check for unintended writes or external calls.
+
+During review, challenge at least one assumption with a counterexample. Record the result in the PR evidence table and mark any untested required path **Unverified**. Add a regression test for each reproduced defect where feasible.
 
 ## Organizing the backlog
 
