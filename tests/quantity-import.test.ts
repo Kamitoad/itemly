@@ -94,6 +94,45 @@ describe("exact quantities and package sizes", () => {
     }
   });
 
+  it("keeps warning paths on the same item when SQLite returns a different line order", () => {
+    const { draft, rawResult } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", totalMinor: 300,
+      items: [
+        { rawName: "A", lineNumber: 2, quantity: "-1", packageSize: "2 x 0.5", lineTotalMinor: 100 },
+        { rawName: "B", lineNumber: 1, quantity: "3", lineTotalMinor: 200, uncertainties: ["sku"] }
+      ],
+      uncertaintyFields: ["items.1.sku", "/items/0/packageSize"],
+      fieldSources: { "items[1].quantity": "extracted" }
+    }));
+    const db = openDatabase(":memory:");
+    try {
+      const extractionId = crypto.randomUUID();
+      storePendingExtraction(db, {
+        id: extractionId, provider: "chatgpt-paste", model: null, status: "completed",
+        rawResult, uncertaintyFields: draft.uncertaintyFields, validationErrors: []
+      });
+      const id = saveReceipt(db, { clientMutationId: crypto.randomUUID(), status: "draft", draft, attachment: null, extractionId });
+      const saved = getReceipt(db, id)!;
+      expect(saved.draft.items).toEqual([draft.items[1], draft.items[0]]);
+      expect(saved.draft.uncertaintyFields).toEqual(["items.0.sku", "/items/1/packageSize", "items[1].quantity"]);
+      expect(saved.draft.fieldSources).toMatchObject({
+        "items[0].quantity": "extracted", "items[1].quantity": "uncertain", "/items/1/packageSize": "uncertain", "items.0.sku": "uncertain"
+      });
+      const corrected = updateReceiptItem(saved.draft, { ...saved.draft.items[1], quantity: "2", packageSize: "0.5", source: "user_entered" });
+      updateReceipt(db, id, { clientMutationId: crypto.randomUUID(), status: "confirmed", draft: corrected, expectedRevision: 1 });
+      const reopened = getReceipt(db, id)!;
+      expect(reopened.draft.uncertaintyFields).toEqual(["items.0.sku"]);
+      expect(reopened.draft.fieldSources).toMatchObject({
+        "items[0].quantity": "extracted", "items[1].quantity": "user_entered", "/items/1/packageSize": "user_entered"
+      });
+      expect(reopened.draft.items[0]).toEqual(draft.items[1]);
+      expect(reopened.draft.items[1]).toMatchObject({ id: draft.items[0].id, quantity: "2", packageSize: "0.5", uncertainties: [] });
+      expect(reopened.extractions).toMatchObject([{ id: extractionId, rawResult, uncertaintyFields: draft.uncertaintyFields }]);
+    } finally {
+      db.close();
+    }
+  });
+
   it("flags only the affected field and preserves existing warnings without duplicates", () => {
     const { draft } = parsePastedReceiptJson(JSON.stringify({
       currency: "EUR", items: [

@@ -1,4 +1,5 @@
 import type { ReceiptDatabase } from "./database.js";
+import { replaceReceiptItems } from "../shared/receipt-edit.js";
 import { confirmedReceiptError, receiptValidationState } from "../shared/receipt-validation.js";
 import {
   calculateReceipt,
@@ -368,6 +369,12 @@ export function getReceipt(db: ReceiptDatabase, id: string) {
     } catch { /* Older audit data may not contain a complete draft. */ }
   }
   const draft = mapStoredDraft(receipt, items, adjustments, payment, savedDraft);
+  // The audit snapshot uses the saved array order. SQLite reads in printed line order.
+  if (savedDraft && savedDraft.items.some((item, index) => item.id !== draft.items[index]?.id)) {
+    const remapped = replaceReceiptItems(savedDraft, draft.items);
+    draft.fieldSources = remapped.fieldSources;
+    draft.uncertaintyFields = remapped.uncertaintyFields;
+  }
   return {
     id,
     revision: Number(receipt.revision),
