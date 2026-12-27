@@ -7,6 +7,7 @@ export default function StatusPill({ calculations, uncertaintyCount, currencyNee
   const title = calculations.isBalanced ? currencyNeedsReview ? "Währung prüfen" : "Beträge stimmen überein" : calculations.missingPriceCount > 0 ? "Unvollständige Daten" : "Prüfung erforderlich";
   const uncertaintyHint = uncertaintyCount === 1 ? "1 unsicheres Feld" : `${uncertaintyCount} unsichere Felder`;
   const hint = currencyNeedsReview ? "Währung auswählen oder bestätigen"
+    : calculations.taxAmountNeedsReview ? "Steuerbetrag prüfen"
     : calculations.taxNeedsReview ? "Steuer prüfen"
     : calculations.discountNeedsReview ? "Bonrabatt prüfen"
     : uncertaintyCount ? uncertaintyHint : calculations.isBalanced ? "Bereit zum Speichern" : "Gedruckte und berechnete Summe unterscheiden sich";

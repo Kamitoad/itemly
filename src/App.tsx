@@ -603,8 +603,9 @@ function SaveScreen({ draft, imageUrl, onBack, onSave, saving, editing }: {
         <div className="final-total"><span>Gesamtbetrag</span><strong>{formatMoney(draft.totalMinor, draft.currency)}</strong></div>
         <StatusPill calculations={calculations} uncertaintyCount={draft.uncertaintyFields.length} currencyNeedsReview={currencyNeedsReview} compact />
       </div>
-      {(calculations.taxNeedsReview || calculations.discountNeedsReview)
+      {(calculations.taxAmountNeedsReview || calculations.taxNeedsReview || calculations.discountNeedsReview)
         ? <div className="save-warning"><AlertIcon /><p><strong>Bonabgleich offen</strong><span>
+          {calculations.taxAmountNeedsReview && "Bitte prüfe die abweichenden Steuerbeträge. "}
           {calculations.taxNeedsReview && "Bitte kläre, ob die Steuer enthalten ist. "}
           {calculations.discountNeedsReview && "Bitte prüfe den Bonrabatt. "}
           Du kannst den Bon als Entwurf speichern.

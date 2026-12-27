@@ -315,6 +315,8 @@ function mapStoredDraft(receipt: Row, items: Row[], adjustments: Row[], payment:
     receiptDiscountMinor: receipt.discount_total_minor,
     taxTotalMinor: receipt.tax_total_minor,
     taxTreatment: savedDraft?.taxTreatment,
+    taxRowsMinor: savedDraft?.taxRowsMinor,
+    taxConfirmation: savedDraft?.taxConfirmation,
     discountConfirmation: savedDraft?.discountConfirmation,
     totalMinor: receipt.total_minor,
     notes: receipt.notes,

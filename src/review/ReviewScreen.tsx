@@ -40,8 +40,8 @@ export default function ReviewScreen({
   const [expandedId, setExpandedId] = useState<string | null>(focusedItemId ?? draft.items[0]?.id ?? null);
   const [removed, setRemoved] = useState<{ item: ReceiptItem; index: number; snapshot: ReceiptDraft } | null>(null);
   const calculations = useMemo(() => calculateReceipt(draft), [draft]);
-  const { taxNeedsReview, discountNeedsReview, discountRowsMinor } = calculations;
-  const { receiptDiscountMinor } = draft;
+  const { taxAmountNeedsReview, taxNeedsReview, discountNeedsReview, discountRowsMinor } = calculations;
+  const { receiptDiscountMinor, taxTotalMinor, taxRowsMinor } = draft;
 
   function canLeaveItem() {
     const invalid = reviewRef.current?.querySelector<HTMLInputElement>("input[data-decimal-input]:invalid");
@@ -59,6 +59,7 @@ export default function ReviewScreen({
     if (key === "currency") return onChange(confirmCurrency(draft, value as string));
     const next: ReceiptDraft = { ...draft, [key]: value, fieldSources: { ...draft.fieldSources, [key]: "user_entered" } };
     if (key === "receiptDiscountMinor") delete next.discountConfirmation;
+    if (key === "taxTotalMinor") delete next.taxConfirmation;
     onChange(key === "taxTotalMinor" && !value ? setTaxTreatment(next, "unknown") : next);
   }
 
@@ -160,6 +161,19 @@ export default function ReviewScreen({
             })}>Bonrabatt von {formatMoney(Math.abs(receiptDiscountMinor), draft.currency)} bestätigen</button>
           </div>
         )}
+        {taxAmountNeedsReview && taxRowsMinor !== undefined && (
+          <div className="amount-review">
+            <p role="status">Die Steuerzeilen ergeben {formatMoney(taxRowsMinor, draft.currency)}. Welcher Steuerbetrag stimmt?</p>
+            <div className="currency-controls">
+              {taxTotalMinor !== null && <button className="button secondary compact" onClick={() =>
+                field("taxConfirmation", { receiptMinor: taxTotalMinor, adjustmentsMinor: taxRowsMinor })
+              }>Steuerbetrag von {formatMoney(taxTotalMinor, draft.currency)} bestätigen</button>}
+              <button className="button secondary compact" onClick={() => field("taxTotalMinor", taxRowsMinor)}>
+                {formatMoney(taxRowsMinor, draft.currency)} aus Steuerzeilen übernehmen
+              </button>
+            </div>
+          </div>
+        )}
         {!!draft.taxTotalMinor && (
           <div className="field amount-review">
             <label htmlFor="tax-treatment">Wie wird die Steuer berechnet?</label>
@@ -175,7 +189,7 @@ export default function ReviewScreen({
           <SummaryMoney label="Gedruckter Gesamtbetrag" value={draft.totalMinor} currency={draft.currency} onChange={(value) => field("totalMinor", value)} emphasized />
           <SummaryMoney label="Aus Daten berechnet" value={calculations.calculatedTotalMinor} currency={draft.currency} readOnly emphasized />
         </div>
-        {taxNeedsReview || discountNeedsReview ? (
+        {taxAmountNeedsReview || taxNeedsReview || discountNeedsReview ? (
           <div className="difference-row"><small>Klärung nötig. Du kannst den Bon als Entwurf speichern.</small></div>
         ) : !calculations.isBalanced && (
           <div className="difference-row">

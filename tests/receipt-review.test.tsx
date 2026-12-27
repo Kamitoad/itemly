@@ -278,6 +278,49 @@ describe("rendered receipt review", () => {
     }));
   });
 
+  it("keeps disputed tax provenance unresolved until a manual choice", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", items: [{ lineTotalMinor: 399 }], totalMinor: 418, taxTotalMinor: 19,
+      taxTreatment: "additional", fieldSources: { "/taxTreatment": " UNCERTAIN " }
+    }));
+    const { user } = await openImportedReview(draft);
+    const tax = screen.getByLabelText("Wie wird die Steuer berechnet?") as HTMLSelectElement;
+    expect(tax.value).toBe("unknown");
+    await user.selectOptions(tax, "additional");
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    await user.click(screen.getByRole("button", { name: "Einkauf speichern" }));
+    const saved = vi.mocked(api.saveReceipt).mock.calls[0][0].draft;
+    expect(saved.fieldSources.taxTreatment).toBe("user_entered");
+    expect(saved.fieldSources["/taxTreatment"]).toBeUndefined();
+  });
+
+  it("requires an explicit amount choice for zero tax against nonzero rows and invalidates a stale choice", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", items: [{ lineTotalMinor: 399 }], totalMinor: 399, taxTotalMinor: 0,
+      adjustments: [{ type: "tax", amountMinor: 19 }]
+    }));
+    const { user } = await openImportedReview(draft);
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    expect((screen.getByRole("button", { name: "Einkauf speichern" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Als Entwurf speichern" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Zurück zur Prüfung" }));
+    const confirm = () => screen.getByRole("button", { name: /Steuerbetrag von/ });
+    await user.click(confirm());
+    expect(screen.getByText("Stimmt überein")).toBeTruthy();
+    await replace(user, money("Steuern"), "0,00");
+    expect(confirm()).toBeTruthy();
+    await user.clear(money("Steuern"));
+    await user.click(screen.getByRole("button", { name: /aus Steuerzeilen übernehmen/ }));
+    expect(money("Steuern").value).toBe("0,19");
+    expect(screen.queryByText("Stimmt überein")).toBeNull();
+    await user.selectOptions(screen.getByLabelText("Wie wird die Steuer berechnet?"), "included");
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    await user.click(screen.getByRole("button", { name: "Einkauf speichern" }));
+    expect(vi.mocked(api.saveReceipt).mock.calls[0][0].draft).toMatchObject({
+      taxTotalMinor: 19, taxTreatment: "included", taxRowsMinor: 19, totalMinor: 399
+    });
+  });
+
   it("requires an explicit tax choice even when the printed total matches one possible result", async () => {
     const { draft } = parsePastedReceiptJson(JSON.stringify({
       currency: "EUR", items: [{ lineTotalMinor: 149 }, { lineTotalMinor: 250 }],

@@ -174,10 +174,22 @@ const provenanceValues = new Set<Provenance>([
   "not_applicable"
 ]);
 
+function isTaxTreatmentPath(path: string) {
+  return /^\/?taxTreatment$/i.test(path.trim());
+}
+
 export function normalizeImportedReceipt(extracted: ImportedReceipt): ReceiptDraft {
   const base = createEmptyDraft(extracted.currency);
   const fieldSources: Record<string, Provenance> = {};
   for (const [path, source] of Object.entries(extracted.fieldSources)) {
+    // Only the review UI can make a user decision. Never upgrade an unknown
+    // provider label to printed evidence for a tax treatment.
+    if (isTaxTreatmentPath(path)) {
+      if (fieldSources.taxTreatment !== "uncertain") {
+        fieldSources.taxTreatment = source.trim().toLowerCase() === "extracted" ? "extracted" : "uncertain";
+      }
+      continue;
+    }
     fieldSources[path] = provenanceValues.has(source as Provenance) ? source as Provenance : "extracted";
   }
   for (const [key, value] of Object.entries(extracted)) {
@@ -185,8 +197,8 @@ export function normalizeImportedReceipt(extracted: ImportedReceipt): ReceiptDra
       fieldSources[key] = "extracted";
     }
   }
-  for (const path of extracted.uncertaintyFields) fieldSources[path] = "uncertain";
-  const uncertaintyFields = [...extracted.uncertaintyFields];
+  const uncertaintyFields = extracted.uncertaintyFields.map((path) => isTaxTreatmentPath(path) ? "taxTreatment" : path);
+  for (const path of uncertaintyFields) fieldSources[path] = "uncertain";
   if (extracted.currency === UNKNOWN_CURRENCY) {
     fieldSources.currency = "uncertain";
     if (!uncertaintyFields.includes("currency") && uncertaintyFields.length < 100) uncertaintyFields.push("currency");
@@ -222,6 +234,7 @@ export function normalizeImportedReceipt(extracted: ImportedReceipt): ReceiptDra
     purchasedDate: validDate(extracted.purchasedDate),
     purchasedTime: validTime(extracted.purchasedTime),
     taxTotalMinor,
+    ...(derivedTaxTotal !== null ? { taxRowsMinor: derivedTaxTotal } : {}),
     taxTreatment,
     items: extracted.items.map((item, index) => {
       const decimals = { quantity: normalizeDecimal(item.quantity), packageSize: normalizeDecimal(item.packageSize) };

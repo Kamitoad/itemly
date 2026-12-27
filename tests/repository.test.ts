@@ -92,6 +92,14 @@ describe("transactional receipt persistence", () => {
     expect(restored.draft).toEqual(draft);
     expect(restored.extractions).toMatchObject([{ rawResult }]);
     expect(restored.calculations).toMatchObject({ calculatedTotalMinor: status === "draft" ? null : total, isBalanced: status === "confirmed" });
+    if (treatment === "conflict") {
+      const update = { clientMutationId: crypto.randomUUID(), expectedRevision: 1, status: "confirmed" as const, draft: restored.draft };
+      expect(() => updateReceipt(db, id, update)).toThrow("Steuer");
+      const taxConfirmation = { receiptMinor: 19, adjustmentsMinor: 17 };
+      updateReceipt(db, id, { ...update, draft: { ...restored.draft, taxConfirmation } });
+      expect(getReceipt(db, id)).toMatchObject({ revision: 2, status: "confirmed", draft: { taxConfirmation, taxRowsMinor: 17 },
+        calculations: { isBalanced: true, calculatedTotalMinor: 399 }, extractions: [{ rawResult }] });
+    }
     if (treatment === "legacy" || treatment === "unknown") {
       const update = { clientMutationId: crypto.randomUUID(), expectedRevision: 1, status: "confirmed" as const, draft: restored.draft };
       expect(() => updateReceipt(db, id, update)).toThrow("Steuer");

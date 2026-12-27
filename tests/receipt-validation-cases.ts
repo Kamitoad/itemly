@@ -9,13 +9,15 @@ export const taxBackupCases = [
   { treatment: "included", total: 399, status: "confirmed" },
   { treatment: "additional", total: 418, status: "confirmed" },
   { treatment: "unknown", total: 418, status: "draft" },
+  { treatment: "conflict", total: 399, status: "draft" },
   { treatment: "legacy", total: 418, status: "confirmed" }
 ] as const;
 
 export function taxFixture(treatment: string, totalMinor: number) {
   return JSON.stringify({
     currency: "EUR", taxTotalMinor: 19, totalMinor,
-    taxTreatment: treatment === "legacy" ? undefined : treatment,
+    taxTreatment: treatment === "legacy" ? undefined : treatment === "conflict" ? "included" : treatment,
+    ...(treatment === "conflict" ? { adjustments: [{ type: "tax", amountMinor: 17 }] } : {}),
     items: [{ rawName: "FIRST", lineTotalMinor: 149 }, { rawName: "SECOND", lineTotalMinor: 250 }]
   });
 }
@@ -28,6 +30,20 @@ export const receiptValidationCases: {
   error: string | null;
 }[] = [
   { name: "balanced unverified item", change: () => undefined, state: "balanced", error: null },
+  { name: "zero tax contradicts a printed tax row", change: (draft) => {
+    draft.taxTotalMinor = 0;
+    draft.taxRowsMinor = 19;
+  }, state: "incomplete", error: "Steuer" },
+  { name: "confirmed zero tax over a printed tax row", change: (draft) => {
+    draft.taxTotalMinor = 0;
+    draft.taxRowsMinor = 19;
+    draft.taxConfirmation = { receiptMinor: 0, adjustmentsMinor: 19 };
+  }, state: "balanced", error: null },
+  { name: "stale tax confirmation", change: (draft) => {
+    draft.taxTotalMinor = 0;
+    draft.taxRowsMinor = 20;
+    draft.taxConfirmation = { receiptMinor: 0, adjustmentsMinor: 19 };
+  }, state: "incomplete", error: "Steuer" },
   { name: "included tax", change: (draft) => { draft.taxTotalMinor = 19; draft.taxTreatment = "included"; }, state: "balanced", error: null },
   { name: "additional tax", change: (draft) => { draft.taxTotalMinor = 19; draft.taxTreatment = "additional"; draft.totalMinor = 119; }, state: "balanced", error: null },
   { name: "unknown tax despite matching total", change: (draft) => {

@@ -158,6 +158,14 @@ describe("phone-local receipt adapter", () => {
     expect(JSON.parse(state.records[0].extraction_json!).rawResult).toEqual(JSON.parse(json));
     expect(restored.calculations).toMatchObject({ calculatedTotalMinor: status === "draft" ? null : total, isBalanced: status === "confirmed" });
     expect((await nativeApi.loadHistory()).receipts[0].validationState).toBe(status === "draft" ? "incomplete" : "balanced");
+    if (treatment === "conflict") {
+      const update = { clientMutationId: createUuid(), expectedRevision: 1, status: "confirmed" as const, draft: restored.draft };
+      await expect(nativeApi.updateReceipt(id, update)).rejects.toThrow("Steuer");
+      const taxConfirmation = { receiptMinor: 19, adjustmentsMinor: 17 };
+      await nativeApi.updateReceipt(id, { ...update, draft: { ...restored.draft, taxConfirmation } });
+      expect((await nativeApi.loadReceipt(id)).receipt).toMatchObject({ revision: 2, status: "confirmed",
+        draft: { taxConfirmation, taxRowsMinor: 17 }, calculations: { isBalanced: true, calculatedTotalMinor: 399 } });
+    }
     if (treatment === "legacy" || treatment === "unknown") {
       const update = { clientMutationId: createUuid(), expectedRevision: 1, status: "confirmed" as const, draft: restored.draft };
       await expect(nativeApi.updateReceipt(id, update)).rejects.toThrow("Steuer");

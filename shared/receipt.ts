@@ -59,6 +59,10 @@ export const adjustmentSchema = z.object({
 });
 
 export const taxTreatmentSchema = z.enum(["included", "additional", "unknown"]);
+const amountConfirmation = z.object({
+  receiptMinor: z.number().int().safe(),
+  adjustmentsMinor: z.number().int().safe()
+});
 
 export const receiptDraftSchema = z.object({
   schemaVersion: z.literal("1.0"),
@@ -76,11 +80,10 @@ export const receiptDraftSchema = z.object({
   displayedLast4: z.string().regex(/^\d{4}$/).nullable(),
   subtotalMinor: nullableMoney,
   receiptDiscountMinor: nullableMoney,
-  discountConfirmation: z.object({
-    receiptMinor: z.number().int().safe(),
-    adjustmentsMinor: z.number().int().safe()
-  }).optional(),
+  discountConfirmation: amountConfirmation.optional(),
   taxTotalMinor: nullableMoney,
+  taxRowsMinor: z.number().int().safe().optional(),
+  taxConfirmation: amountConfirmation.optional(),
   // Absent only on older drafts. Never default it when parsing a stored receipt.
   taxTreatment: taxTreatmentSchema.optional(),
   totalMinor: nullableMoney,
@@ -146,6 +149,7 @@ export interface ReceiptCalculations {
   adjustmentsTotalMinor: number;
   calculatedTotalMinor: number | null;
   taxNeedsReview: boolean;
+  taxAmountNeedsReview: boolean;
   discountNeedsReview: boolean;
   discountRowsMinor: number | null;
   differenceMinor: number | null;
@@ -187,7 +191,7 @@ export function calculateReceipt(draft: ReceiptDraft): ReceiptCalculations {
 // Only an already confirmed snapshot can use the old additive rule. Editing
 // and both write guards always call calculateReceipt, even for legacy records.
 export function calculateStoredReceipt(draft: ReceiptDraft, status: SaveReceiptRequest["status"]): ReceiptCalculations {
-  return reconcile(draft, status === "confirmed" && draft.taxTreatment === undefined);
+  return reconcile(draft, status === "confirmed" && draft.taxTreatment === undefined && draft.taxRowsMinor === undefined);
 }
 
 function reconcile(draft: ReceiptDraft, legacy: boolean): ReceiptCalculations {
@@ -209,9 +213,14 @@ function reconcile(draft: ReceiptDraft, legacy: boolean): ReceiptCalculations {
     && !(confirmed?.receiptMinor === draft.receiptDiscountMinor && confirmed.adjustmentsMinor === discountRowsMinor);
   const adjustmentsTotalMinor = otherMinor - discount;
   const tax = draft.taxTotalMinor ?? 0;
+  // A blanked field must not erase conflicting tax rows. An explicit choice
+  // applies only while both amounts still match what the user reviewed.
+  const taxAmountNeedsReview = draft.taxRowsMinor !== undefined && tax !== draft.taxRowsMinor
+    && !(draft.taxConfirmation?.receiptMinor === draft.taxTotalMinor
+      && draft.taxConfirmation.adjustmentsMinor === draft.taxRowsMinor);
   const taxNeedsReview = !legacy && tax !== 0
     && (!draft.taxTreatment || draft.taxTreatment === "unknown" || hasDisputedTaxTreatment(draft));
-  const calculatedTotalMinor = taxNeedsReview || discountNeedsReview
+  const calculatedTotalMinor = taxAmountNeedsReview || taxNeedsReview || discountNeedsReview
     ? null
     : itemsTotalMinor + adjustmentsTotalMinor + (draft.taxTreatment === "included" ? 0 : tax);
   const differenceMinor = draft.totalMinor === null || calculatedTotalMinor === null ? null : draft.totalMinor - calculatedTotalMinor;
@@ -225,6 +234,7 @@ function reconcile(draft: ReceiptDraft, legacy: boolean): ReceiptCalculations {
     itemCount,
     itemsTotalMinor,
     adjustmentsTotalMinor,
+    taxAmountNeedsReview,
     taxNeedsReview,
     discountNeedsReview,
     discountRowsMinor,
