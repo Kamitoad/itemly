@@ -10,19 +10,19 @@ export function setTaxTreatment(draft: ReceiptDraft, taxTreatment: NonNullable<R
 }
 
 // Imports and saved receipts can refer to the same item field in three ways.
-export function itemFieldPaths(index: number, key: "quantity" | "packageSize" | "unitPriceMinor" | "lineTotalMinor") {
+export function itemFieldPaths(index: number, key: "quantity" | "packageSize" | typeof itemAmounts[number]) {
   return [`items[${index}].${key}`, `items.${index}.${key}`, `/items/${index}/${key}`];
 }
 
-const receiptAmounts = ["totalMinor", "subtotalMinor", "taxTotalMinor", "receiptDiscountMinor"];
-const itemPrices = ["unitPriceMinor", "lineTotalMinor"] as const;
+export const receiptAmounts = ["totalMinor", "subtotalMinor", "taxTotalMinor", "receiptDiscountMinor"] as const;
+export const itemAmounts = ["unitPriceMinor", "lineTotalMinor", "discountMinor", "taxMinor"] as const;
 
 // Keep free-form evidence intact. Only normalize recognized money field names.
 export function normalizeAmountPath(path: string): string {
   const match = /^(\/?|items\[\d+\]\.|items\.\d+\.|\/items\/\d+\/)([a-z]+)$/i.exec(path.trim());
   if (!match) return path;
   const prefix = match[1].toLowerCase();
-  const keys = prefix.length > 1 ? itemPrices : [...receiptAmounts, ...itemPrices];
+  const keys = prefix.length > 1 ? itemAmounts : [...receiptAmounts, ...itemAmounts];
   const key = keys.find((name) => name.toLowerCase() === match[2].toLowerCase());
   return key ? prefix + key : path;
 }
@@ -39,8 +39,9 @@ export function reviewWarnings(draft: ReceiptDraft): Set<string> {
   }
   for (const key of receiptAmounts) include([key, "/" + key]);
   draft.items.forEach((item, index) => {
-    for (const key of itemPrices) include(itemFieldPaths(index, key), item.uncertainties.includes(key));
+    for (const key of itemAmounts) include(itemFieldPaths(index, key), item.uncertainties.includes(key));
   });
+  draft.adjustments.forEach((_, index) => include([`adjustments[${index}].amountMinor`]));
   return warnings;
 }
 
@@ -54,7 +55,7 @@ function resolvePaths(draft: ReceiptDraft, paths: string[]) {
 
 export function editReceiptField<K extends keyof ReceiptDraft>(draft: ReceiptDraft, key: K, value: ReceiptDraft[K]): ReceiptDraft {
   const next = { ...draft, [key]: value, fieldSources: { ...draft.fieldSources } };
-  if (receiptAmounts.includes(key)) {
+  if (receiptAmounts.some((name) => key === name)) {
     if (value === null && reviewWarnings(draft).has(key)) return next;
     resolvePaths(next, [key, "/" + key]);
   }
@@ -77,7 +78,7 @@ export function updateReceiptItem(draft: ReceiptDraft, item: ReceiptItem): Recei
   if (index < 0) return draft;
   const items = [...draft.items];
   const previous = draft.items[index];
-  const changedPrices = itemPrices.filter((key) => item[key] !== null && item[key] !== previous[key]);
+  const changedPrices = itemAmounts.filter((key) => item[key] !== null && item[key] !== previous[key]);
   const next = { ...draft, items, fieldSources: { ...draft.fieldSources } };
   for (const key of changedPrices) {
     resolvePaths(next, itemFieldPaths(index, key));

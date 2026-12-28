@@ -96,11 +96,15 @@ function expectNoWrite() {
 describe("receipt capture ownership", () => {
   it.each([
     ["totalMinor", "uncertain", "Gedruckter Gesamtbetrag"],
+    ["totalMinor", "estimated", "Gedruckter Gesamtbetrag"],
+    ["items[0].lineTotalMinor", "guessed", "Positionssumme"],
+    ["items.0.lineTotalMinor", "USER_ENTERED", "Positionssumme"],
     ["items[0].lineTotalMinor", "UNCERTAIN", "Positionssumme"],
     ["items.0.lineTotalMinor", "uncertain", "Positionssumme"],
     ["/items/0/unitPriceMinor", " Not_Visible ", "Stückpreis"]
   ])("shows an amount warning from %s (%s) without changing save policy", async (path, source, label) => {
-    const input = { currency: "EUR", totalMinor: 399, fieldSources: { [path]: source },
+    const input = { currency: "EUR", totalMinor: 399, fieldSources: {
+      totalMinor: "extracted", "items[0].unitPriceMinor": "extracted", "items[0].lineTotalMinor": "extracted", [path]: source },
       items: [{ rawName: "BREAD", unitPriceMinor: 399, lineTotalMinor: 399 }] };
     const result = classifyScan({ kind: "content", content: JSON.stringify(input) });
     if (result.kind !== "review") throw Error(result.kind);
@@ -119,6 +123,29 @@ describe("receipt capture ownership", () => {
     expectNoWrite();
     expect(api.extractReceipt).toHaveBeenCalledOnce();
     expect(result.rawResult).toEqual(input);
+  });
+
+  it("keeps warnings on the right adjustment after folding tax and grouping discounts", async () => {
+    const result = classifyScan({ kind: "content", content: JSON.stringify({
+      currency: "EUR", totalMinor: 399, taxTotalMinor: 19, taxTreatment: "included",
+      items: [{ rawName: "BREAD", lineTotalMinor: 399, discountMinor: 20 }],
+      adjustments: [{ type: "tax", amountMinor: 19 }, { type: "receipt_discount", amountMinor: 25 },
+        { type: "fee", amountMinor: 25 }],
+      fieldSources: { totalMinor: "extracted", taxTotalMinor: "extracted", "items[0].lineTotalMinor": "extracted",
+        "adjustments[0].amountMinor": "extracted", "adjustments[1].amountMinor": "estimated",
+        "/adjustments/2/amountMinor": "guess" }
+    }) });
+    if (result.kind !== "review") throw Error(result.kind);
+    const click = start();
+    const pending = await pendingScan(click);
+    await act(async () => pending.resolve(readScanResponse({ ...scan("a"), draft: result.draft })));
+    expect(screen.getByText("3 unsichere Felder")).toBeTruthy();
+    expect(screen.getByText(/Unsichere Erkennung · Rabatt/)).toBeTruthy();
+    for (const label of ["Rabatt aus Bonzeilen", "Gebühr"]) {
+      expect(screen.getByText(label).parentElement?.textContent).toContain("Bitte prüfen");
+    }
+    expect(screen.getByText("Steuern").parentElement?.textContent).not.toContain("Bitte prüfen");
+    expectNoWrite();
   });
 
   it("requires a supported currency and keeps the original price warning until review", async () => {

@@ -76,11 +76,76 @@ describe("automatic scans (V1–V2)", () => {
 });
 
 describe("review and device checks (V3–V4)", () => {
+  const envelope = { attachment: null, extraction: { id: createUuid(), model: null, provider: "fake",
+    status: "completed", disclosure: "", duplicateReceiptId: null } };
+
+  it.each(["estimated", "guessed", "USER_ENTERED", "user_entered", "derived", "not_applicable",
+    "future-source-39", "", null, undefined])("requires review for untrusted amount source %j", (source) => {
+    const input = { ...receipt, fieldSources: { totalMinor: source, "items[0].lineTotalMinor": source } };
+    const result = content(input);
+    if (result.kind !== "review") throw Error(result.kind);
+    expect(result.retryCandidate).toBe(false);
+    expect(result.rawResult).toEqual(JSON.parse(JSON.stringify(input)));
+    const direct = readScanResponse({ ...envelope, draft: { ...result.draft,
+      fieldSources: source === undefined ? {} : input.fieldSources,
+      items: [{ ...result.draft.items[0], uncertainties: [] }] } });
+    for (const draft of [result.draft, readScanResponse({ ...envelope, draft: result.draft }).draft, direct.draft]) {
+      expect(reviewWarnings(draft)).toEqual(new Set(["totalMinor", "items[0].lineTotalMinor"]));
+      expect(draft.fieldSources).toMatchObject({ totalMinor: "uncertain", "items[0].lineTotalMinor": "uncertain" });
+      expect(draft.totalMinor).toBe(399);
+      expect(draft.items[0]).toMatchObject({ ...item, verified: false, source: "uncertain" });
+      expect(confirmedReceiptError("confirmed", draft)).toBeNull();
+    }
+  });
+
+  it.each([true, false])("lets conflicting source aliases override a printed claim in either order (reverse=%s)", (reverse) => {
+    const pairs = [["totalMinor", "extracted"], [" /TOTALMINOR ", "estimated"],
+      ["items[0].lineTotalMinor", "guessed"], ["/items/0/lineTotalMinor", "extracted"]];
+    const result = content({ ...receipt, fieldSources: Object.fromEntries(reverse ? pairs.reverse() : pairs) });
+    if (result.kind !== "review") throw Error(result.kind);
+    expect(reviewWarnings(result.draft)).toEqual(new Set(["totalMinor", "items[0].lineTotalMinor"]));
+  });
+
+  it("accepts explicit printed amounts, including zero, and leaves free-form clipboard evidence alone", () => {
+    const input = { ...receipt, receiptDiscountMinor: 0, fieldSources: { "/totalMinor": " EXTRACTED ",
+      receiptDiscountMinor: "extracted", "items.0.lineTotalMinor": "extracted" } };
+    const result = content(input);
+    if (result.kind !== "review") throw Error(result.kind);
+    expect(reviewWarnings(result.draft).size).toBe(0);
+    expect(reviewWarnings(readScanResponse({ ...envelope, draft: result.draft }).draft).size).toBe(0);
+    const pasted = parsePastedReceiptJson(JSON.stringify({ ...receipt, fieldSources: { totalMinor: "TOTAL 3,99" } }));
+    expect(pasted.draft.fieldSources.totalMinor).toBe("extracted");
+    expect(reviewWarnings(pasted.draft).size).toBe(0);
+  });
+
+  it("keeps explicit warnings over printed claims, even when normalization fills the item warning list", () => {
+    const result = content({ ...receipt, items: [{ ...item, quantity: "-1", uncertainties: [
+      ...Array.from({ length: 19 }, (_, i) => "note" + i), "LineTotalMinor"
+    ] }], fieldSources: { totalMinor: "extracted", "items[0].lineTotalMinor": "extracted" },
+      uncertaintyFields: ["/totalMinor"] });
+    if (result.kind !== "review") throw Error(result.kind);
+    expect(result.draft.fieldSources).toMatchObject({ totalMinor: "uncertain", "items[0].lineTotalMinor": "uncertain" });
+    expect(reviewWarnings(result.draft).has("items[0].lineTotalMinor")).toBe(true);
+  });
+
+  it("tracks all present amounts including tax rows, fees and informational item discounts", () => {
+    const result = content({ ...receipt, subtotalMinor: 399, receiptDiscountMinor: 0,
+      items: [{ ...item, unitPriceMinor: 399, discountMinor: 0, taxMinor: 19 }],
+      adjustments: [{ type: "tax", amountMinor: 19 }, { type: "fee", amountMinor: 3 }],
+      fieldSources: { totalMinor: "extracted", "items[0].lineTotalMinor": "extracted",
+        "adjustments[0].amountMinor": "guessed", "adjustments[1].amountMinor": "extracted" } });
+    if (result.kind !== "review") throw Error(result.kind);
+    const warnings = new Set(["subtotalMinor", "receiptDiscountMinor", "taxTotalMinor",
+      "items[0].unitPriceMinor", "items[0].discountMinor", "items[0].taxMinor"]);
+    expect(reviewWarnings(result.draft)).toEqual(warnings);
+    expect(reviewWarnings(readScanResponse({ ...envelope, draft: result.draft }).draft)).toEqual(warnings);
+  });
+
   it("keeps amount warnings with the printed line through removal, undo, sorted reopen and correction", () => {
     const input = { ...receipt, items: [
       { rawName: "A", lineNumber: 2, lineTotalMinor: 100 }, { rawName: "B", lineNumber: 1, lineTotalMinor: 299 }
     ], fieldSources: { " items[0].LineTotalMinor ": " UNCERTAIN ", "items[0].lineTotalMinor": "extracted",
-      " /TotalMinor ": "uncertain" } };
+      " /TotalMinor ": "uncertain", "items[1].lineTotalMinor": "extracted" } };
     const result = content(input);
     if (result.kind !== "review") throw Error(result.kind);
     const { draft } = result;
@@ -167,8 +232,6 @@ describe("review and device checks (V3–V4)", () => {
   it("validates the service draft on the device without losing IDs or accepting review decisions", () => {
     const result = content(receipt);
     if (result.kind !== "review") throw Error(result.kind);
-    const envelope = { attachment: null, extraction: { id: createUuid(), model: null, provider: "fake",
-      status: "completed", disclosure: "", duplicateReceiptId: null } };
     for (const draft of [createEmptyDraft(), { ...result.draft, totalMinor: "0" }]) {
       expect(() => readScanResponse({ ...envelope, draft })).toThrow(/ungültig/);
     }

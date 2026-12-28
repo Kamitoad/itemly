@@ -74,7 +74,12 @@ export function MoneyField({ label, value, currency, uncertain, onChange }: Mone
 }
 
 export function SummaryMoney({ label, value, currency, uncertain, onChange, readOnly = false, emphasized = false }: MoneyProps & { onChange?: (value: number | null) => void; readOnly?: boolean; emphasized?: boolean }) {
-  return <div className={emphasized ? "emphasized" : ""}><span>{label}</span>{readOnly ? <strong>{formatMoney(value, currency)}</strong> : <MoneyInline label={label} value={value} currency={currency} uncertain={uncertain} onChange={onChange!} />}</div>;
+  return <div className={emphasized ? "emphasized" : ""}>
+    <span>{label}</span>
+    {readOnly
+      ? <strong>{formatMoney(value, currency)}{uncertain && <small className="amount-hint">Bitte prüfen</small>}</strong>
+      : <MoneyInline label={label} value={value} currency={currency} uncertain={uncertain} onChange={onChange!} />}
+  </div>;
 }
 
 function MoneyInline({ label, value, currency, uncertain, onChange }: MoneyProps & { onChange: (value: number | null) => void }) {

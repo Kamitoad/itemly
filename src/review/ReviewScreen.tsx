@@ -41,6 +41,8 @@ export default function ReviewScreen({
   const [removed, setRemoved] = useState<{ item: ReceiptItem; index: number; snapshot: ReceiptDraft } | null>(null);
   const calculations = useMemo(() => calculateReceipt(draft), [draft]);
   const warnings = useMemo(() => reviewWarnings(draft), [draft]);
+  const discountRowsUncertain = draft.adjustments.some((row, index) =>
+    row.type === "receipt_discount" && warnings.has(`adjustments[${index}].amountMinor`));
   const { taxAmountNeedsReview, taxNeedsReview, discountNeedsReview, discountRowsMinor } = calculations;
   const { receiptDiscountMinor, taxTotalMinor, taxRowsMinor } = draft;
 
@@ -122,8 +124,7 @@ export default function ReviewScreen({
               key={item.id}
               item={item}
               index={index}
-              unitPriceUncertain={warnings.has(`items[${index}].unitPriceMinor`)}
-              lineTotalUncertain={warnings.has(`items[${index}].lineTotalMinor`)}
+              warnings={warnings}
               currency={draft.currency}
               expanded={expandedId === item.id}
               onToggle={() => { if (canLeaveItem()) setExpandedId(expandedId === item.id ? null : item.id); }}
@@ -150,10 +151,11 @@ export default function ReviewScreen({
           <SummaryMoney label="Summe der Positionen" value={calculations.itemsTotalMinor} currency={draft.currency} readOnly />
           <SummaryMoney label="Gedruckte Zwischensumme" value={draft.subtotalMinor} uncertain={warnings.has("subtotalMinor")} currency={draft.currency} onChange={(value) => field("subtotalMinor", value)} />
           <SummaryMoney label="Rabatte auf den Gesamtbon" value={draft.receiptDiscountMinor} uncertain={warnings.has("receiptDiscountMinor")} currency={draft.currency} onChange={(value) => field("receiptDiscountMinor", value)} />
-          {draft.receiptDiscountMinor === null && discountRowsMinor !== null &&
-            <SummaryMoney label="Rabatt aus Bonzeilen" value={discountRowsMinor} currency={draft.currency} readOnly />}
-          {draft.adjustments.filter((row) => row.type !== "receipt_discount").map((row) =>
-            <SummaryMoney key={row.id} label={adjustmentLabel(row)} value={row.amountMinor} currency={draft.currency} readOnly />)}
+          {(draft.receiptDiscountMinor === null || discountRowsUncertain) && discountRowsMinor !== null &&
+            <SummaryMoney label="Rabatt aus Bonzeilen" value={discountRowsMinor} uncertain={discountRowsUncertain} currency={draft.currency} readOnly />}
+          {draft.adjustments.map((row, index) => row.type !== "receipt_discount" &&
+            <SummaryMoney key={row.id} label={adjustmentLabel(row)} value={row.amountMinor}
+              uncertain={warnings.has(`adjustments[${index}].amountMinor`)} currency={draft.currency} readOnly />)}
           <SummaryMoney label="Steuern" value={draft.taxTotalMinor} uncertain={warnings.has("taxTotalMinor")} currency={draft.currency} onChange={(value) => field("taxTotalMinor", value)} />
         </div>
         {discountNeedsReview && receiptDiscountMinor !== null && discountRowsMinor !== null && (

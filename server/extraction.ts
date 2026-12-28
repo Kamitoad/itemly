@@ -100,6 +100,7 @@ export class OpenAICompatibleExtractor implements ReceiptExtractor {
               'If the image is unreadable, return only {"status":"unreadable"}. Never copy example values.',
               "Return one JSON object. Monetary values are integer minor units (for example CAD 4.99 is 499).",
               "Use null for anything not visible; never guess. Preserve every raw item label in rawName.",
+              'For every non-null monetary amount, set its fieldSources path (e.g. totalMinor, items[0].lineTotalMinor, adjustments[0].amountMinor) to "extracted" only when clearly printed. Otherwise use "uncertain".',
               "Quantities and package sizes are decimal strings, not floating-point numbers.",
               "Use printed lineTotalMinor after item discounts. discountMinor is informational. Record a receipt discount once as receiptDiscountMinor or receipt_discount rows. Record deposits and fees separately.",
               "Keep tax in taxTotalMinor, not adjustments. Set taxTreatment to included or additional only with explicit printed evidence, otherwise unknown. Never infer it by making totals match.",

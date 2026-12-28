@@ -2,19 +2,22 @@ import { formatMoney, type ReceiptItem } from "../../shared/receipt.js";
 import { AlertIcon, CheckIcon, ChevronIcon } from "../components/icons.js";
 import { DecimalField, Field, MoneyField } from "./fields.js";
 
-export default function ItemCard({ item, index, currency, unitPriceUncertain, lineTotalUncertain, expanded, onToggle, onChange, onRemove }: {
+export default function ItemCard({ item, index, currency, warnings, expanded, onToggle, onChange, onRemove }: {
   item: ReceiptItem;
   index: number;
   currency: string;
-  unitPriceUncertain: boolean;
-  lineTotalUncertain: boolean;
+  warnings: ReadonlySet<string>;
   expanded: boolean;
   onToggle: () => void;
   onChange: (item: ReceiptItem) => void;
   onRemove: () => void;
 }) {
   const set = <K extends keyof ReceiptItem>(key: K, value: ReceiptItem[K]) => onChange({ ...item, [key]: value, source: "user_entered" });
-  const uncertain = item.uncertainties.length > 0 || unitPriceUncertain || lineTotalUncertain;
+  const unitPriceUncertain = warnings.has(`items[${index}].unitPriceMinor`);
+  const lineTotalUncertain = warnings.has(`items[${index}].lineTotalMinor`);
+  const discountUncertain = warnings.has(`items[${index}].discountMinor`);
+  const taxUncertain = warnings.has(`items[${index}].taxMinor`);
+  const uncertain = item.uncertainties.length > 0 || unitPriceUncertain || lineTotalUncertain || discountUncertain || taxUncertain;
   return (
     <article className={`item-card ${expanded ? "expanded" : ""} ${uncertain ? "uncertain" : ""}`}>
       <div className="item-overview">
@@ -27,6 +30,8 @@ export default function ItemCard({ item, index, currency, unitPriceUncertain, li
             {uncertain && <em><AlertIcon /> Unsichere Erkennung
               {lineTotalUncertain && " · Positionssumme"}
               {unitPriceUncertain && " · Stückpreis"}
+              {discountUncertain && ` · Rabatt ${formatMoney(item.discountMinor, currency)}`}
+              {taxUncertain && ` · Steuer ${formatMoney(item.taxMinor, currency)}`}
             </em>}
           </span>
           <span className="item-price">{formatMoney(item.lineTotalMinor, currency)}<small>{expanded ? "Schließen" : "Bearbeiten"} <ChevronIcon up={expanded} /></small></span>
