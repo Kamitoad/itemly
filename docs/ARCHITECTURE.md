@@ -55,6 +55,8 @@ Atomic SQLite save + optional original image
 
 Only a successful model result exposes a draft with extracted values. Keep raw evidence separate. Clear supplied verification, exclusions and amount confirmations. Missing fields, uncertain prices, unsupported currency or a one-cent discrepancy still lead to review. The user can save a draft. Confirmation always goes through the ordinary currency and arithmetic checks.
 
+For editable amounts, derive one warning per field from receipt paths, field sources and item price warnings. The review form marks the affected input and the summary counts it once, even when multiple aliases refer to the same price. A balanced purchase can still have uncertain amounts. Correcting a value clears its warning without changing the original extraction or the save policy.
+
 A failure keeps the photo for manual entry and stores only a fixed failure code in the error list. Never interpret receipt text as a control signal. Eligibility grants no permission to send a photo. [#16](https://github.com/Kamitoad/itemly/issues/16) permits at most one further attempt after prior disclosure, authorization and budget checks. No retry runs here.
 
 ## Domain rules

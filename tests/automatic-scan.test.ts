@@ -5,6 +5,9 @@ import { applyCurrencyPreference, confirmCurrency, needsCurrencyReview } from ".
 import { calculateReceipt, createEmptyDraft, createUuid } from "../shared/receipt.js";
 import { parsePastedReceiptJson } from "../shared/receipt-import.js";
 import { confirmedReceiptError } from "../shared/receipt-validation.js";
+import { replaceReceiptItems, reviewWarnings, updateReceiptItem } from "../shared/receipt-edit.js";
+import { openDatabase } from "../server/database.js";
+import { getReceipt, saveReceipt, storePendingExtraction } from "../server/repository.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -73,6 +76,48 @@ describe("automatic scans (V1–V2)", () => {
 });
 
 describe("review and device checks (V3–V4)", () => {
+  it("keeps amount warnings with the printed line through removal, undo, sorted reopen and correction", () => {
+    const input = { ...receipt, items: [
+      { rawName: "A", lineNumber: 2, lineTotalMinor: 100 }, { rawName: "B", lineNumber: 1, lineTotalMinor: 299 }
+    ], fieldSources: { " items[0].LineTotalMinor ": " UNCERTAIN ", "items[0].lineTotalMinor": "extracted",
+      " /TotalMinor ": "uncertain" } };
+    const result = content(input);
+    if (result.kind !== "review") throw Error(result.kind);
+    const { draft } = result;
+    const removed = replaceReceiptItems(draft, [draft.items[1]]);
+    expect(reviewWarnings(removed)).toEqual(new Set(["totalMinor"]));
+    const restored = replaceReceiptItems(removed, draft.items, draft);
+    expect(reviewWarnings(restored)).toEqual(new Set(["totalMinor", "items[0].lineTotalMinor"]));
+    const db = openDatabase(":memory:");
+    try {
+      const extractionId = createUuid();
+      storePendingExtraction(db, { id: extractionId, provider: "fixture", model: "fake", status: "completed",
+        rawResult: result.rawResult, uncertaintyFields: draft.uncertaintyFields, validationErrors: [] });
+      const id = saveReceipt(db, { draft: restored, attachment: null, clientMutationId: createUuid(), status: "draft", extractionId });
+      const reopened = getReceipt(db, id)!;
+      expect(reopened.extractions[0].rawResult).toEqual(input);
+      expect(reopened.draft.items[1].id).toBe(draft.items[0].id);
+      expect(reviewWarnings(reopened.draft)).toEqual(new Set(["totalMinor", "items[1].lineTotalMinor"]));
+      const corrected = updateReceiptItem(reopened.draft, { ...reopened.draft.items[1], lineTotalMinor: 101 });
+      expect(reviewWarnings(corrected)).toEqual(new Set(["totalMinor"]));
+      expect(corrected.totalMinor).toBe(399);
+      expect(corrected.items[0]).toEqual(draft.items[1]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("keeps amount warnings visible even when both stored warning lists are full", () => {
+    const result = content({ ...receipt, items: [{ ...item, uncertainties: Array.from({ length: 20 }, (_, i) => "note" + i) }],
+      uncertaintyFields: Array.from({ length: 100 }, (_, i) => "field" + i),
+      fieldSources: { "items[0].lineTotalMinor": "uncertain", totalMinor: "uncertain" } });
+    if (result.kind !== "review") throw Error(result.kind);
+    const warnings = reviewWarnings(result.draft);
+    expect(warnings.size).toBe(102);
+    expect(warnings.has("items[0].lineTotalMinor")).toBe(true);
+    expect(warnings.has("totalMinor")).toBe(true);
+  });
+
   it.each([undefined, "ZZZ", "XXX", "JPY", "KWD", "EURx"])("withholds confirmation for %j", (currency) => {
     const result = content({ ...receipt, currency });
     if (result.kind !== "review") throw Error(result.kind);

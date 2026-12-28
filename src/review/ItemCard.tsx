@@ -2,18 +2,21 @@ import { formatMoney, type ReceiptItem } from "../../shared/receipt.js";
 import { AlertIcon, CheckIcon, ChevronIcon } from "../components/icons.js";
 import { DecimalField, Field, MoneyField } from "./fields.js";
 
-export default function ItemCard({ item, index, currency, expanded, onToggle, onChange, onRemove }: {
+export default function ItemCard({ item, index, currency, unitPriceUncertain, lineTotalUncertain, expanded, onToggle, onChange, onRemove }: {
   item: ReceiptItem;
   index: number;
   currency: string;
+  unitPriceUncertain: boolean;
+  lineTotalUncertain: boolean;
   expanded: boolean;
   onToggle: () => void;
   onChange: (item: ReceiptItem) => void;
   onRemove: () => void;
 }) {
   const set = <K extends keyof ReceiptItem>(key: K, value: ReceiptItem[K]) => onChange({ ...item, [key]: value, source: "user_entered" });
+  const uncertain = item.uncertainties.length > 0 || unitPriceUncertain || lineTotalUncertain;
   return (
-    <article className={`item-card ${expanded ? "expanded" : ""} ${item.uncertainties.length ? "uncertain" : ""}`}>
+    <article className={`item-card ${expanded ? "expanded" : ""} ${uncertain ? "uncertain" : ""}`}>
       <div className="item-overview">
         <button className={`verify-box ${item.verified ? "checked" : ""}`} aria-label={item.verified ? "Als ungeprüft markieren" : "Als geprüft markieren"} onClick={() => set("verified", !item.verified)}>{item.verified && <CheckIcon />}</button>
         <button className="item-main" onClick={onToggle}>
@@ -21,9 +24,9 @@ export default function ItemCard({ item, index, currency, expanded, onToggle, on
           <span className="item-copy">
             <strong>{item.normalizedName || item.rawName || "Unbenannter Artikel"}</strong>
             <small>{[item.quantity && `${item.quantity} ${item.quantityUnit ?? ""}`, item.packageSize && `${item.packageSize} ${item.packageUnit ?? ""}`].filter(Boolean).join(" · ") || "Menge unbekannt"}</small>
-            {item.uncertainties.length > 0 && <em><AlertIcon /> Unsichere Erkennung
-              {item.uncertainties.includes("lineTotalMinor") && " · Positionssumme"}
-              {item.uncertainties.includes("unitPriceMinor") && " · Stückpreis"}
+            {uncertain && <em><AlertIcon /> Unsichere Erkennung
+              {lineTotalUncertain && " · Positionssumme"}
+              {unitPriceUncertain && " · Stückpreis"}
             </em>}
           </span>
           <span className="item-price">{formatMoney(item.lineTotalMinor, currency)}<small>{expanded ? "Schließen" : "Bearbeiten"} <ChevronIcon up={expanded} /></small></span>
@@ -39,8 +42,8 @@ export default function ItemCard({ item, index, currency, expanded, onToggle, on
             <Field label="Mengeneinheit" value={item.quantityUnit} placeholder="z. B. Stück" onChange={(value) => set("quantityUnit", value)} />
             <DecimalField label="Packungsgröße" value={item.packageSize} uncertain={item.uncertainties.includes("packageSize")} onChange={(value) => set("packageSize", value)} />
             <Field label="Packungseinheit" value={item.packageUnit} placeholder="z. B. g" onChange={(value) => set("packageUnit", value)} />
-            <MoneyField label="Stückpreis" value={item.unitPriceMinor} currency={currency} onChange={(value) => set("unitPriceMinor", value)} />
-            <MoneyField label="Positionssumme" value={item.lineTotalMinor} currency={currency} onChange={(value) => set("lineTotalMinor", value)} />
+            <MoneyField label="Stückpreis" value={item.unitPriceMinor} uncertain={unitPriceUncertain} currency={currency} onChange={(value) => set("unitPriceMinor", value)} />
+            <MoneyField label="Positionssumme" value={item.lineTotalMinor} uncertain={lineTotalUncertain} currency={currency} onChange={(value) => set("lineTotalMinor", value)} />
             <Field label="Kategorie" value={item.category} placeholder="Optional" onChange={(value) => set("category", value)} />
             <Field label="SKU / Produktcode" value={item.sku} placeholder="Optional" onChange={(value) => set("sku", value)} />
             <Field label="Notiz" value={item.notes} placeholder="Optional" onChange={(value) => set("notes", value)} wide />

@@ -60,16 +60,29 @@ export function DecimalField({ label, value, uncertain, onChange }: {
   </label>;
 }
 
-export function MoneyField({ label, value, currency, onChange }: { label: string; value: number | null; currency: string; onChange: (value: number | null) => void }) {
+type MoneyProps = { label: string; value: number | null; currency: string; uncertain?: boolean };
+
+export function MoneyField({ label, value, currency, uncertain, onChange }: MoneyProps & { onChange: (value: number | null) => void }) {
   const { inputProps, error } = useMoneyInput(value, onChange);
-  return <label className="field money-field"><span>{label}</span><div><input {...inputProps} placeholder="0,00" /><b>{currency === UNKNOWN_CURRENCY ? "—" : currency}</b></div>{error && <small className="money-input-error" role="alert">{error}</small>}</label>;
+  const hintId = useId();
+  return <label className="field money-field">
+    <span>{label}</span>
+    <div><input {...inputProps} placeholder="0,00" aria-describedby={uncertain ? hintId : undefined} /><b>{currency === UNKNOWN_CURRENCY ? "—" : currency}</b></div>
+    {uncertain && <small className="amount-hint" id={hintId}>Bitte prüfen</small>}
+    {error && <small className="money-input-error" role="alert">{error}</small>}
+  </label>;
 }
 
-export function SummaryMoney({ label, value, currency, onChange, readOnly = false, emphasized = false }: { label: string; value: number | null; currency: string; onChange?: (value: number | null) => void; readOnly?: boolean; emphasized?: boolean }) {
-  return <div className={emphasized ? "emphasized" : ""}><span>{label}</span>{readOnly ? <strong>{formatMoney(value, currency)}</strong> : <MoneyInline label={label} value={value} currency={currency} onChange={onChange!} />}</div>;
+export function SummaryMoney({ label, value, currency, uncertain, onChange, readOnly = false, emphasized = false }: MoneyProps & { onChange?: (value: number | null) => void; readOnly?: boolean; emphasized?: boolean }) {
+  return <div className={emphasized ? "emphasized" : ""}><span>{label}</span>{readOnly ? <strong>{formatMoney(value, currency)}</strong> : <MoneyInline label={label} value={value} currency={currency} uncertain={uncertain} onChange={onChange!} />}</div>;
 }
 
-function MoneyInline({ label, value, currency, onChange }: { label: string; value: number | null; currency: string; onChange: (value: number | null) => void }) {
+function MoneyInline({ label, value, currency, uncertain, onChange }: MoneyProps & { onChange: (value: number | null) => void }) {
   const { inputProps, error } = useMoneyInput(value, onChange);
-  return <div className="money-inline-field"><label className="money-inline"><input {...inputProps} aria-label={label} placeholder="—" /><b>{currency === UNKNOWN_CURRENCY ? "—" : currency}</b></label>{error && <small className="money-input-error" role="alert">{error}</small>}</div>;
+  const hintId = useId();
+  return <div className="money-inline-field">
+    <label className="money-inline"><input {...inputProps} aria-label={label} aria-describedby={uncertain ? hintId : undefined} placeholder="—" /><b>{currency === UNKNOWN_CURRENCY ? "—" : currency}</b></label>
+    {uncertain && <small className="amount-hint" id={hintId}>Bitte prüfen</small>}
+    {error && <small className="money-input-error" role="alert">{error}</small>}
+  </div>;
 }

@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { calculateReceipt, createEmptyItem, formatMoney, taxTreatmentSchema, type ReceiptDraft, type ReceiptItem } from "../../shared/receipt.js";
-import { replaceReceiptItems, setTaxTreatment, updateReceiptItem } from "../../shared/receipt-edit.js";
+import { editReceiptField, replaceReceiptItems, reviewWarnings, setTaxTreatment, updateReceiptItem } from "../../shared/receipt-edit.js";
 import { confirmCurrency, isKnownCurrency, needsCurrencyReview, supportedCurrencies, UNKNOWN_CURRENCY } from "../../shared/currency.js";
 import { AlertIcon, ArrowIcon, BasketIcon, CalculatorIcon, CardIcon, CheckIcon, ReceiptIcon, StoreIcon } from "../components/icons.js";
 import StatusPill from "../components/StatusPill.js";
@@ -40,6 +40,7 @@ export default function ReviewScreen({
   const [expandedId, setExpandedId] = useState<string | null>(focusedItemId ?? draft.items[0]?.id ?? null);
   const [removed, setRemoved] = useState<{ item: ReceiptItem; index: number; snapshot: ReceiptDraft } | null>(null);
   const calculations = useMemo(() => calculateReceipt(draft), [draft]);
+  const warnings = useMemo(() => reviewWarnings(draft), [draft]);
   const { taxAmountNeedsReview, taxNeedsReview, discountNeedsReview, discountRowsMinor } = calculations;
   const { receiptDiscountMinor, taxTotalMinor, taxRowsMinor } = draft;
 
@@ -57,7 +58,7 @@ export default function ReviewScreen({
 
   function field<K extends keyof ReceiptDraft>(key: K, value: ReceiptDraft[K]) {
     if (key === "currency") return onChange(confirmCurrency(draft, value as string));
-    const next: ReceiptDraft = { ...draft, [key]: value, fieldSources: { ...draft.fieldSources, [key]: "user_entered" } };
+    const next = editReceiptField(draft, key, value);
     if (key === "receiptDiscountMinor") delete next.discountConfirmation;
     if (key === "taxTotalMinor") delete next.taxConfirmation;
     onChange(key === "taxTotalMinor" && !value ? setTaxTreatment(next, "unknown") : next);
@@ -95,7 +96,7 @@ export default function ReviewScreen({
 
       {editing && <div className="edit-notice"><p>Du bearbeitest den bestehenden Beleg. Originalbild und ursprüngliche Auswertung bleiben erhalten.</p><button className="text-button" onClick={onCancel}>Bearbeitung abbrechen</button></div>}
 
-      <StatusPill calculations={calculations} uncertaintyCount={draft.uncertaintyFields.length} currencyNeedsReview={needsCurrencyReview(draft)} />
+      <StatusPill calculations={calculations} uncertaintyCount={warnings.size} currencyNeedsReview={needsCurrencyReview(draft)} />
       {showImage && imageUrl && <div className="receipt-image-panel"><img src={imageUrl} alt="Originaler Kassenbon" /></div>}
 
       <section className="section-card metadata-card">
@@ -121,6 +122,8 @@ export default function ReviewScreen({
               key={item.id}
               item={item}
               index={index}
+              unitPriceUncertain={warnings.has(`items[${index}].unitPriceMinor`)}
+              lineTotalUncertain={warnings.has(`items[${index}].lineTotalMinor`)}
               currency={draft.currency}
               expanded={expandedId === item.id}
               onToggle={() => { if (canLeaveItem()) setExpandedId(expandedId === item.id ? null : item.id); }}
@@ -145,13 +148,13 @@ export default function ReviewScreen({
         <div className="summary-heading"><div><span className="section-icon"><CalculatorIcon /></span><h2>Bonabgleich</h2></div><span className="balance-badge">{calculations.isBalanced ? <><CheckIcon /> Stimmt überein</> : <><AlertIcon /> Prüfung nötig</>}</span></div>
         <div className="summary-rows">
           <SummaryMoney label="Summe der Positionen" value={calculations.itemsTotalMinor} currency={draft.currency} readOnly />
-          <SummaryMoney label="Gedruckte Zwischensumme" value={draft.subtotalMinor} currency={draft.currency} onChange={(value) => field("subtotalMinor", value)} />
-          <SummaryMoney label="Rabatte auf den Gesamtbon" value={draft.receiptDiscountMinor} currency={draft.currency} onChange={(value) => field("receiptDiscountMinor", value)} />
+          <SummaryMoney label="Gedruckte Zwischensumme" value={draft.subtotalMinor} uncertain={warnings.has("subtotalMinor")} currency={draft.currency} onChange={(value) => field("subtotalMinor", value)} />
+          <SummaryMoney label="Rabatte auf den Gesamtbon" value={draft.receiptDiscountMinor} uncertain={warnings.has("receiptDiscountMinor")} currency={draft.currency} onChange={(value) => field("receiptDiscountMinor", value)} />
           {draft.receiptDiscountMinor === null && discountRowsMinor !== null &&
             <SummaryMoney label="Rabatt aus Bonzeilen" value={discountRowsMinor} currency={draft.currency} readOnly />}
           {draft.adjustments.filter((row) => row.type !== "receipt_discount").map((row) =>
             <SummaryMoney key={row.id} label={adjustmentLabel(row)} value={row.amountMinor} currency={draft.currency} readOnly />)}
-          <SummaryMoney label="Steuern" value={draft.taxTotalMinor} currency={draft.currency} onChange={(value) => field("taxTotalMinor", value)} />
+          <SummaryMoney label="Steuern" value={draft.taxTotalMinor} uncertain={warnings.has("taxTotalMinor")} currency={draft.currency} onChange={(value) => field("taxTotalMinor", value)} />
         </div>
         {discountNeedsReview && receiptDiscountMinor !== null && discountRowsMinor !== null && (
           <div className="amount-review">
@@ -186,7 +189,7 @@ export default function ReviewScreen({
           </div>
         )}
         <div className="summary-rows">
-          <SummaryMoney label="Gedruckter Gesamtbetrag" value={draft.totalMinor} currency={draft.currency} onChange={(value) => field("totalMinor", value)} emphasized />
+          <SummaryMoney label="Gedruckter Gesamtbetrag" value={draft.totalMinor} uncertain={warnings.has("totalMinor")} currency={draft.currency} onChange={(value) => field("totalMinor", value)} emphasized />
           <SummaryMoney label="Aus Daten berechnet" value={calculations.calculatedTotalMinor} currency={draft.currency} readOnly emphasized />
         </div>
         {taxAmountNeedsReview || taxNeedsReview || discountNeedsReview ? (

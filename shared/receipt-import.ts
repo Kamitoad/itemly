@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { normalizeCurrency, UNKNOWN_CURRENCY } from "./currency.js";
-import { flagDecimalField, itemFieldPaths } from "./receipt-edit.js";
+import { flagDecimalField, itemFieldPaths, normalizeAmountPath } from "./receipt-edit.js";
 import {
   createEmptyDraft,
   createUuid,
@@ -159,7 +159,7 @@ function normalizeLineBreaks(value: string | null): string | null {
 
 function normalizeItemUncertainties(values: string[]): string[] {
   return [...new Set(values
-    .map((value) => value.trim())
+    .map((value) => normalizeAmountPath(value.trim()))
     .filter(Boolean)
     .map((value) => value.length <= 100 ? value : `${value.slice(0, 97).trimEnd()}...`)
   )].slice(0, 20);
@@ -190,14 +190,18 @@ export function normalizeImportedReceipt(extracted: ImportedReceipt): ReceiptDra
       }
       continue;
     }
-    fieldSources[path] = provenanceValues.has(source as Provenance) ? source as Provenance : "extracted";
+    const key = normalizeAmountPath(path);
+    if (fieldSources[key] === "uncertain" || fieldSources[key] === "not_visible") continue;
+    const normalized = source.trim().toLowerCase();
+    if (normalized === "uncertain" || normalized === "not_visible") fieldSources[key] = normalized;
+    else fieldSources[key] = provenanceValues.has(source as Provenance) ? source as Provenance : "extracted";
   }
   for (const [key, value] of Object.entries(extracted)) {
     if (value !== null && key !== "fieldSources" && key !== "uncertaintyFields" && !(key in fieldSources)) {
       fieldSources[key] = "extracted";
     }
   }
-  const uncertaintyFields = extracted.uncertaintyFields.map((path) => isTaxTreatmentPath(path) ? "taxTreatment" : path);
+  const uncertaintyFields = extracted.uncertaintyFields.map((path) => isTaxTreatmentPath(path) ? "taxTreatment" : normalizeAmountPath(path));
   for (const path of uncertaintyFields) fieldSources[path] = "uncertain";
   if (extracted.currency === UNKNOWN_CURRENCY) {
     fieldSources.currency = "uncertain";

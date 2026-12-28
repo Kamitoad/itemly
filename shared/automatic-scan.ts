@@ -1,6 +1,6 @@
 import { ZodError } from "zod";
 import { isCurrencyPath, isKnownCurrency } from "./currency.js";
-import { itemFieldPaths } from "./receipt-edit.js";
+import { reviewWarnings } from "./receipt-edit.js";
 import { importedReceiptSchema, normalizeImportedReceipt } from "./receipt-import.js";
 import { createEmptyDraft, extractionResponseSchema, type ExtractionResponse, type ReceiptDraft, type ScanFailure } from "./receipt.js";
 
@@ -34,16 +34,14 @@ function initializeReview(draft: ReceiptDraft) {
     if (source === "user_entered") draft.fieldSources[path] = "uncertain";
   }
   if (!isKnownCurrency(draft.currency)) draft.fieldSources.currency = "uncertain";
+  const warnings = reviewWarnings(draft);
   draft.items.forEach((item, index) => {
     item.verified = false;
     item.excluded = false;
     delete item.reviewOnClear;
     for (const key of ["unitPriceMinor", "lineTotalMinor"] as const) {
-      const paths = itemFieldPaths(index, key);
-      if (paths.some((path) => draft.uncertaintyFields.includes(path)
-        || ["uncertain", "not_visible"].includes(draft.fieldSources[path]))) {
-        if (!item.uncertainties.includes(key) && item.uncertainties.length < 20) item.uncertainties.push(key);
-      }
+      if (warnings.has(`items[${index}].${key}`) && !item.uncertainties.includes(key)
+        && item.uncertainties.length < 20) item.uncertainties.push(key);
     }
     item.source = item.uncertainties.length ? "uncertain" : "extracted";
   });

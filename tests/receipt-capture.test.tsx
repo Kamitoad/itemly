@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { calculateReceipt, createEmptyDraft, createEmptyItem, createUuid, type ExtractionResponse } from "../shared/receipt.js";
 import App from "../src/App.js";
+import { classifyScan, readScanResponse } from "../shared/automatic-scan.js";
 import * as api from "../src/api.js";
 import { selectNativeImage } from "../src/native/image-picker.js";
 
@@ -93,6 +94,33 @@ function expectNoWrite() {
 }
 
 describe("receipt capture ownership", () => {
+  it.each([
+    ["totalMinor", "uncertain", "Gedruckter Gesamtbetrag"],
+    ["items[0].lineTotalMinor", "UNCERTAIN", "Positionssumme"],
+    ["items.0.lineTotalMinor", "uncertain", "Positionssumme"],
+    ["/items/0/unitPriceMinor", " Not_Visible ", "Stückpreis"]
+  ])("shows an amount warning from %s (%s) without changing save policy", async (path, source, label) => {
+    const input = { currency: "EUR", totalMinor: 399, fieldSources: { [path]: source },
+      items: [{ rawName: "BREAD", unitPriceMinor: 399, lineTotalMinor: 399 }] };
+    const result = classifyScan({ kind: "content", content: JSON.stringify(input) });
+    if (result.kind !== "review") throw Error(result.kind);
+    const click = start();
+    const pending = await pendingScan(click);
+    await act(async () => pending.resolve(readScanResponse({ ...scan("a"), draft: result.draft })));
+    expect(screen.queryByText("Bereit zum Speichern")).toBeNull();
+    expect(screen.getByText("1 unsicheres Feld")).toBeTruthy();
+    const field = screen.getByRole("textbox", { name: new RegExp(label) });
+    expect(field.getAttribute("aria-describedby")).toBeTruthy();
+    expect(document.getElementById(field.getAttribute("aria-describedby")!)?.textContent).toContain("Bitte prüfen");
+    expect((field as HTMLInputElement).value).toBe("3,99");
+    await click("Weiter");
+    expect((screen.getByRole("button", { name: /Einkauf speichern/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText("1 unsicheres Feld")).toBeTruthy();
+    expectNoWrite();
+    expect(api.extractReceipt).toHaveBeenCalledOnce();
+    expect(result.rawResult).toEqual(input);
+  });
+
   it("requires a supported currency and keeps the original price warning until review", async () => {
     const click = start();
     const pending = await pendingScan(click);
