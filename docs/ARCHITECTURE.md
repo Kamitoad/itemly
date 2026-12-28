@@ -48,10 +48,13 @@ Atomic SQLite save + optional original image
 | --- | --- | --- |
 | Timeout, transport error, unsuccessful HTTP status, provider error or broken envelope | `timeout`, `transport` or `provider` | No |
 | Refusal, content filter or explicit unreadable signal, even alongside broken content | `refused` or `unreadable` | No |
+| Explicit top-level model `status` of `unreadable` or `refused`, even alongside duplicate keys or a truncated remainder | Stop with that reason | No |
+| Repeated member name in the same model object at any depth | `invalid` | Yes |
 | Invalid JSON in model content, including Markdown fences | `malformed` | Yes |
-| Explicit model object with `status` set to `unreadable` or `refused` | Stop with that reason | No |
 | Schema violation or insufficient evidence, including `{}`, a merchant alone or unrelated fields | `invalid` | Yes |
 | Printed total or at least one item with a nonblank raw or normalized name or a line total, including zero | `review` | No |
+
+Check names in the original JSON before parsing can discard a previous value. Compare decoded keys within each object, so escaped spellings match and sibling items can reuse field names. Within model content only a root status can signal a stop. Refusal takes precedence over unreadable input. An ambiguous provider envelope is a provider failure. The client also rejects repeated keys in the serialized service response. Neither envelope can trigger a retry. The clipboard parser remains separate.
 
 Only a successful model result exposes a draft with extracted values. Keep raw evidence separate. Clear supplied verification, exclusions and amount confirmations. Missing fields, uncertain prices, unsupported currency or a one-cent discrepancy still lead to review. The user can save a draft. Confirmation always goes through the ordinary currency and arithmetic checks.
 

@@ -3,6 +3,7 @@ import { isCurrencyPath, isKnownCurrency } from "./currency.js";
 import { itemAmounts, normalizeAmountPath, receiptAmounts, reviewWarnings } from "./receipt-edit.js";
 import { importedReceiptSchema, normalizeImportedReceipt, type ImportedReceipt } from "./receipt-import.js";
 import { createEmptyDraft, extractionResponseSchema, receiptDraftSchema, type ExtractionResponse, type ReceiptDraft, type ScanFailure } from "./receipt.js";
+import { parseScanJson } from "./scan-json.js";
 
 type StopReason = Exclude<ScanFailure, "malformed" | "invalid">;
 export type ScanInput = { kind: "content"; content: string } | { kind: StopReason };
@@ -125,17 +126,12 @@ function initializeReview(draft: ReceiptDraft) {
 // Eligibility is not authorization. This function never schedules a request.
 export function classifyScan(input: ScanInput): ScanOutcome {
   if (input.kind !== "content") return { kind: input.kind, retryCandidate: false };
-  let rawResult: unknown;
-  try {
-    rawResult = JSON.parse(input.content);
-  } catch {
-    return { kind: "malformed", retryCandidate: true };
+  const decoded = parseScanJson(input.content, "model");
+  if (decoded.kind === "refused" || decoded.kind === "unreadable") {
+    return { kind: decoded.kind, retryCandidate: false };
   }
-  if (rawResult && typeof rawResult === "object" && "status" in rawResult) {
-    if (rawResult.status === "unreadable" || rawResult.status === "refused") {
-      return { kind: rawResult.status, retryCandidate: false };
-    }
-  }
+  if (decoded.kind !== "json") return { kind: decoded.kind, retryCandidate: true };
+  const rawResult = decoded.value;
   const parsed = modelReceipt.safeParse(rawResult);
   if (!parsed.success) return { kind: "invalid", retryCandidate: true };
   checkAmountSources(parsed.data);

@@ -2,6 +2,7 @@ import { createEmptyDraft, type ReceiptDraft } from "../shared/receipt.js";
 import { z } from "zod";
 import { receiptImportShape } from "../shared/receipt-import.js";
 import { classifyScan, type FailedScan, type ScanInput } from "../shared/automatic-scan.js";
+import { parseScanJson } from "../shared/scan-json.js";
 
 export class ScanError extends Error {
   constructor(readonly failure: FailedScan, status?: number) {
@@ -21,8 +22,10 @@ const envelope = z.object({
   })).nonempty()
 });
 
-function providerInput(payload: unknown): ScanInput {
-  const result = envelope.safeParse(payload);
+function providerInput(body: string): ScanInput {
+  const payload = parseScanJson(body, "envelope");
+  if (payload.kind !== "json") return { kind: "provider" };
+  const result = envelope.safeParse(payload.value);
   if (!result.success || result.data.error != null) return { kind: "provider" };
   const { message, finish_reason } = result.data.choices[0];
   if (finish_reason === "content_filter" || message?.refusal || message?.status === "refused") return { kind: "refused" };
@@ -70,7 +73,7 @@ export class OpenAICompatibleExtractor implements ReceiptExtractor {
     let input: ScanInput;
     try {
       response = await this.request(image, mimeType);
-      input = response.ok ? providerInput(await response.json()) : { kind: "provider" };
+      input = response.ok ? providerInput(await response.text()) : { kind: "provider" };
     } catch (error) {
       if (error instanceof Error && error.name === "TimeoutError") input = { kind: "timeout" };
       else input = { kind: error instanceof SyntaxError ? "provider" : "transport" };
