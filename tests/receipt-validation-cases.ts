@@ -75,6 +75,7 @@ export const receiptValidationCases: {
   { name: "missing line price", change: (draft) => { draft.items[0].lineTotalMinor = null; }, state: "incomplete", error: balanceError },
   { name: "different printed total", change: (draft) => { draft.totalMinor = 101; }, state: "discrepancy", error: balanceError },
   { name: "unknown currency takes priority over imbalance", change: (draft) => { draft.currency = "XXX"; draft.totalMinor = 101; }, state: "incomplete", error: currencyError },
+  { name: "unsupported code despite exact balance", change: (draft) => { draft.currency = "ZZZ"; }, state: "incomplete", error: currencyError },
   { name: "suggested currency", change: (draft) => { draft.fieldSources.currency = "uncertain"; }, state: "incomplete", error: currencyError },
   { name: "currency uncertainty path", change: (draft) => { draft.uncertaintyFields = ["/currency"]; }, state: "incomplete", error: currencyError },
   { name: "empty receipt with zero total", change: (draft) => { draft.items = []; draft.totalMinor = 0; }, state: "discrepancy", error: balanceError },

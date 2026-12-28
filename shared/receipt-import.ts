@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { normalizeCurrency, UNKNOWN_CURRENCY } from "./currency.js";
-import { decimalFieldPaths, flagDecimalField } from "./receipt-edit.js";
+import { flagDecimalField, itemFieldPaths } from "./receipt-edit.js";
 import {
   createEmptyDraft,
   createUuid,
@@ -15,7 +15,7 @@ import {
 const importedItemSchema = z.object({
   lineNumber: z.number().int().positive().nullable().default(null),
   rawName: z.string().max(500).nullable().default(null),
-  normalizedName: z.string().max(200).default(""),
+  normalizedName: z.string().max(200).nullish().transform((value) => value ?? ""),
   description: z.string().max(500).nullable().default(null),
   brand: z.string().max(500).nullable().default(null),
   sku: z.string().max(500).nullable().default(null),
@@ -240,7 +240,7 @@ export function normalizeImportedReceipt(extracted: ImportedReceipt): ReceiptDra
       const decimals = { quantity: normalizeDecimal(item.quantity), packageSize: normalizeDecimal(item.packageSize) };
       const invalid = (["quantity", "packageSize"] as const).filter((key) => item[key] !== null && decimals[key] === null);
       for (const key of invalid) {
-        flagDecimalField(decimalFieldPaths(index, key), fieldSources, uncertaintyFields);
+        flagDecimalField(itemFieldPaths(index, key), fieldSources, uncertaintyFields);
       }
       // Always show the local warning, even at the receipt or item warning limit.
       const uncertainties = normalizeItemUncertainties([...invalid, ...item.uncertainties]);

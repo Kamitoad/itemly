@@ -1,5 +1,36 @@
 import { createEmptyDraft, type ReceiptDraft } from "../shared/receipt.js";
-import { importedReceiptSchema, normalizeImportedReceipt, receiptImportShape } from "../shared/receipt-import.js";
+import { z } from "zod";
+import { receiptImportShape } from "../shared/receipt-import.js";
+import { classifyScan, type FailedScan, type ScanInput } from "../shared/automatic-scan.js";
+
+export class ScanError extends Error {
+  constructor(readonly failure: FailedScan, status?: number) {
+    super(status ? `Scan failed: ${failure.kind} (${status})` : `Scan failed: ${failure.kind}`);
+  }
+}
+
+const envelope = z.object({
+  error: z.unknown().optional(),
+  choices: z.array(z.object({
+    finish_reason: z.string().nullish(),
+    message: z.object({
+      refusal: z.unknown().optional(),
+      status: z.unknown().optional(),
+      content: z.unknown().optional()
+    }).nullish()
+  })).nonempty()
+});
+
+function providerInput(payload: unknown): ScanInput {
+  const result = envelope.safeParse(payload);
+  if (!result.success || result.data.error != null) return { kind: "provider" };
+  const { message, finish_reason } = result.data.choices[0];
+  if (finish_reason === "content_filter" || message?.refusal || message?.status === "refused") return { kind: "refused" };
+  if (message?.status === "unreadable") return { kind: "unreadable" };
+  if (finish_reason && finish_reason !== "stop" && finish_reason !== "length") return { kind: "provider" };
+  if (typeof message?.content !== "string") return { kind: "provider" };
+  return { kind: "content", content: message.content };
+}
 
 export interface ExtractionResult {
   draft: ReceiptDraft;
@@ -35,8 +66,23 @@ export class OpenAICompatibleExtractor implements ReceiptExtractor {
   ) {}
 
   async extract(image: Buffer, mimeType: string): Promise<ExtractionResult> {
+    let response: Response | undefined;
+    let input: ScanInput;
+    try {
+      response = await this.request(image, mimeType);
+      input = response.ok ? providerInput(await response.json()) : { kind: "provider" };
+    } catch (error) {
+      if (error instanceof Error && error.name === "TimeoutError") input = { kind: "timeout" };
+      else input = { kind: error instanceof SyntaxError ? "provider" : "transport" };
+    }
+    const result = classifyScan(input);
+    if (result.kind !== "review") throw new ScanError(result, response?.status);
+    return { draft: result.draft, provider: this.provider, model: this.model, status: "completed", rawResult: result.rawResult };
+  }
+
+  private request(image: Buffer, mimeType: string) {
     const dataUrl = `data:${mimeType};base64,${image.toString("base64")}`;
-    const response = await fetch(`${this.baseUrl.replace(/\/$/, "")}/chat/completions`, {
+    return fetch(`${this.baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${this.apiKey}`,
@@ -51,6 +97,7 @@ export class OpenAICompatibleExtractor implements ReceiptExtractor {
             role: "system",
             content: [
               "Extract only information visibly present on this receipt.",
+              'If the image is unreadable, return only {"status":"unreadable"}. Never copy example values.',
               "Return one JSON object. Monetary values are integer minor units (for example CAD 4.99 is 499).",
               "Use null for anything not visible; never guess. Preserve every raw item label in rawName.",
               "Quantities and package sizes are decimal strings, not floating-point numbers.",
@@ -72,20 +119,6 @@ export class OpenAICompatibleExtractor implements ReceiptExtractor {
       }),
       signal: AbortSignal.timeout(90_000)
     });
-
-    if (!response.ok) {
-      const body = await response.text();
-      throw new Error(`AI service returned ${response.status}: ${body.slice(0, 300)}`);
-    }
-    const payload = await response.json() as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    const content = payload.choices?.[0]?.message?.content;
-    if (!content) throw new Error("AI service returned no structured content.");
-    const rawResult = JSON.parse(content) as unknown;
-    const extracted = importedReceiptSchema.parse(rawResult);
-    const draft = normalizeImportedReceipt(extracted);
-    return { draft, provider: this.provider, model: this.model, status: "completed", rawResult };
   }
 }
 

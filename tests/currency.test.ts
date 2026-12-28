@@ -1,11 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyCurrencyPreference, confirmCurrency, needsCurrencyReview, UNKNOWN_CURRENCY } from "../shared/currency.js";
+import { applyCurrencyPreference, confirmCurrency, needsCurrencyReview, supportedCurrencies, UNKNOWN_CURRENCY } from "../shared/currency.js";
 import { createEmptyDraft, formatMoney, receiptDraftSchema } from "../shared/receipt.js";
 import { currencyToRemember, readLastCurrency, writeLastCurrency } from "../src/currency-preference.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("currency review and local preference", () => {
+  it("pins unique two-decimal codes and never rounds unsupported codes to whole units", () => {
+    expect(new Set(supportedCurrencies).size).toBe(supportedCurrencies.length);
+    for (const currency of supportedCurrencies) {
+      const options = new Intl.NumberFormat("de-DE", { style: "currency", currency }).resolvedOptions();
+      expect(options.maximumFractionDigits, currency).toBe(2);
+    }
+    expect(formatMoney(525, "JPY")).toBe("5,25 JPY");
+  });
+
   it("leaves the first receipt open instead of inventing a currency", () => {
     const draft = applyCurrencyPreference(createEmptyDraft(), null);
     expect(draft.currency).toBe(UNKNOWN_CURRENCY);

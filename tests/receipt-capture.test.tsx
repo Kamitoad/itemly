@@ -93,6 +93,41 @@ function expectNoWrite() {
 }
 
 describe("receipt capture ownership", () => {
+  it("requires a supported currency and keeps the original price warning until review", async () => {
+    const click = start();
+    const pending = await pendingScan(click);
+    const result = scan("a");
+    result.draft.currency = "ZZZ";
+    result.draft.items[0].uncertainties = ["lineTotalMinor"];
+    await act(async () => pending.resolve(result));
+    expect(screen.getByText(/ZZZ wird nicht unterstützt/)).toBeTruthy();
+    expect(screen.getByText(/Unsichere Erkennung · Positionssumme/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Item a.*Unsichere Erkennung/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Als geprüft markieren" })).toBeTruthy();
+    await click("Weiter");
+    expect((screen.getByRole("button", { name: /Einkauf speichern/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Als Entwurf speichern" })).toBeTruthy();
+    await click("Zurück zur Prüfung");
+    fireEvent.change(screen.getByLabelText(/Währung/), { target: { value: "CHF" } });
+    await click("Weiter");
+    expect((screen.getByRole("button", { name: /Einkauf speichern/ }) as HTMLButtonElement).disabled).toBe(false);
+    expectNoWrite();
+    expect(api.extractReceipt).toHaveBeenCalledOnce();
+  });
+
+  it("shows the safe failure reason and retains the photo for manual entry", async () => {
+    const click = start();
+    const pending = await pendingScan(click);
+    const result = scan("a");
+    await act(async () => pending.resolve({ ...result, draft: createEmptyDraft(),
+      extraction: { ...result.extraction, status: "failed", failure: "unreadable" } }));
+    expect(screen.getByText(/Bon ist nicht lesbar/)).toBeTruthy();
+    await click("Originalbon");
+    expect(screen.getByRole("img", { name: /Originalbon|Kassenbon|Bonbild/ }).getAttribute("src")).toBe(result.attachment.imageUrl);
+    expectNoWrite();
+    expect(api.extractReceipt).toHaveBeenCalledOnce();
+  });
+
   it("never updates saved B with late results from photo A", async () => {
     const b = saved(scan("b"));
     vi.mocked(api.loadHistory).mockResolvedValue({ receipts: [{

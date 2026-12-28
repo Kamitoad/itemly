@@ -40,6 +40,23 @@ Visible review and arithmetic reconciliation
 Atomic SQLite save + optional original image
 ```
 
+### Automatic scan outcomes (#53)
+
+`shared/automatic-scan.ts` classifies **one** attempt without making a request. The existing web adapter maps the provider envelope to that contract. The client checks the response schema and applies the same evidence and review rules before displaying a completed scan. Android capture remains manual. Pasted JSON retains its own parser, optional fences and clipboard repairs.
+
+| Input, in precedence order | Outcome | Retry candidate |
+| --- | --- | --- |
+| Timeout, transport error, unsuccessful HTTP status, provider error or broken envelope | `timeout`, `transport` or `provider` | No |
+| Refusal, content filter or explicit unreadable signal, even alongside broken content | `refused` or `unreadable` | No |
+| Invalid JSON in model content, including Markdown fences | `malformed` | Yes |
+| Explicit model object with `status` set to `unreadable` or `refused` | Stop with that reason | No |
+| Schema violation or insufficient evidence, including `{}`, a merchant alone or unrelated fields | `invalid` | Yes |
+| Printed total or at least one item with a nonblank raw or normalized name or a line total, including zero | `review` | No |
+
+Only a successful model result exposes a draft with extracted values. Keep raw evidence separate. Clear supplied verification, exclusions and amount confirmations. Missing fields, uncertain prices, unsupported currency or a one-cent discrepancy still lead to review. The user can save a draft. Confirmation always goes through the ordinary currency and arithmetic checks.
+
+A failure keeps the photo for manual entry and stores only a fixed failure code in the error list. Never interpret receipt text as a control signal. Eligibility grants no permission to send a photo. [#16](https://github.com/Kamitoad/itemly/issues/16) permits at most one further attempt after prior disclosure, authorization and budget checks. No retry runs here.
+
 ## Domain rules
 
 - Store money as integer minor units.
@@ -89,6 +106,8 @@ This is not a partial-backup mode: Android full exports still read and validate 
 The manually dispatched `android-signed-apk.yml` uses a persistent, privately backed-up signing key from repository secrets, retains `com.kamitoad.itemly.preview`, and generates increasing time-based version codes. It fails without credentials rather than signing a replacement identity. Automated PR validation uses a disposable key to exercise the signing configuration, but does not distribute APKs or access real signing credentials. Historical temporary-key APKs are not interchangeable with durable updates. See [Android setup and acceptance](ANDROID.md).
 
 ## Currency review
+
+The shared list in `shared/currency.ts` pins supported two-decimal codes so service and device agree independently of their locale data. Retain unsupported three-letter codes such as `ZZZ` as evidence. Require a supported selection before confirmation and never convert amounts. A version 1 Android backup retains its original currency checks for existing confirmed snapshots. Edits use the current list. No storage or backup version changes are needed.
 
 Missing, null, or malformed currency values do not block JSON import. Normalization uses the `XXX` no-currency code in incomplete drafts, keeping the existing string-based SQLite and JSON schemas unchanged. The original extraction payload remains untouched, and amounts are never converted or rewritten.
 

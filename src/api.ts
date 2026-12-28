@@ -1,5 +1,6 @@
 import type { AttachmentToken, ExtractionResponse, SaveReceiptRequest, UpdateReceiptRequest, ReceiptMutationRequest } from "../shared/receipt.js";
 import { Capacitor } from "@capacitor/core";
+import { readScanResponse } from "../shared/automatic-scan.js";
 import * as nativeApi from "./native/api.js";
 
 import type { AppConfig, HistoryEntry, StoredReceipt } from "../shared/receipt-api.js";
@@ -22,11 +23,11 @@ export function prepareReceiptImage(file: File): Promise<AttachmentToken | null>
   return Promise.resolve(null);
 }
 
-export async function extractReceipt(file: File): Promise<ExtractionResponse & { extractionError?: string }> {
-  if (Capacitor.isNativePlatform()) return nativeApi.extractReceipt(file);
+export async function extractReceipt(file: File): Promise<ExtractionResponse> {
+  if (Capacitor.isNativePlatform()) return readScanResponse(await nativeApi.extractReceipt(file));
   const data = new FormData();
   data.append("receipt", file);
-  return json<ExtractionResponse & { extractionError?: string }>("/api/extractions", { method: "POST", body: data });
+  return readScanResponse(await json("/api/extractions", { method: "POST", body: data }));
 }
 
 export async function importChatGptReceipt(content: string, file: File | null): Promise<ExtractionResponse> {

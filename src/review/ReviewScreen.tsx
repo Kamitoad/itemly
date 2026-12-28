@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { calculateReceipt, createEmptyItem, formatMoney, taxTreatmentSchema, type ReceiptDraft, type ReceiptItem } from "../../shared/receipt.js";
 import { replaceReceiptItems, setTaxTreatment, updateReceiptItem } from "../../shared/receipt-edit.js";
-import { confirmCurrency, isKnownCurrency, needsCurrencyReview, UNKNOWN_CURRENCY } from "../../shared/currency.js";
+import { confirmCurrency, isKnownCurrency, needsCurrencyReview, supportedCurrencies, UNKNOWN_CURRENCY } from "../../shared/currency.js";
 import { AlertIcon, ArrowIcon, BasketIcon, CalculatorIcon, CardIcon, CheckIcon, ReceiptIcon, StoreIcon } from "../components/icons.js";
 import StatusPill from "../components/StatusPill.js";
 import ItemCard from "./ItemCard.js";
@@ -214,16 +214,18 @@ export default function ReviewScreen({
 function CurrencyField({ draft, onConfirm }: { draft: ReceiptDraft; onConfirm: (currency: string) => void }) {
   const pending = needsCurrencyReview(draft);
   const known = isKnownCurrency(draft.currency);
-  const options = [...new Set(["CAD", "EUR", "USD", "GBP", ...(known ? [draft.currency] : [])])];
   return <div className={`field wide currency-field ${pending ? "needs-review" : ""}`}>
     <label htmlFor="receipt-currency">Währung{pending ? " · Bitte prüfen" : ""}</label>
     <div className="currency-controls">
-      <select id="receipt-currency" value={draft.currency} aria-describedby={pending ? "currency-hint" : undefined} aria-invalid={pending} onChange={(event) => onConfirm(event.target.value)}>
+      <select id="receipt-currency" value={known ? draft.currency : UNKNOWN_CURRENCY} aria-describedby={pending ? "currency-hint" : undefined} aria-invalid={pending} onChange={(event) => onConfirm(event.target.value)}>
         <option value={UNKNOWN_CURRENCY}>Bitte Währung wählen</option>
-        {options.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
+        {supportedCurrencies.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
       </select>
       {pending && known && <button className="button secondary compact" onClick={() => onConfirm(draft.currency)}>{draft.currency} bestätigen</button>}
     </div>
-    {pending && <p id="currency-hint" role="status">{known ? `Die Währung wurde nicht sicher erkannt. ${draft.currency} ist vorbelegt – bitte bestätigen oder ändern.` : "Die Währung fehlt oder wurde nicht erkannt. Bitte auswählen; dein JSON musst du dafür nicht ändern."}</p>}
+    {pending && <p id="currency-hint" role="status">{known
+      ? `Die Währung wurde nicht sicher erkannt. ${draft.currency} ist vorbelegt – bitte bestätigen oder ändern.`
+      : draft.currency === UNKNOWN_CURRENCY ? "Die Währung fehlt oder wurde nicht erkannt. Bitte auswählen."
+      : `${draft.currency} wird nicht unterstützt. Bitte prüfe die Währung und die Beträge auf dem Bon.`}</p>}
   </div>;
 }

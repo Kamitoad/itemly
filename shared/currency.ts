@@ -3,6 +3,18 @@ import type { ReceiptDraft } from "./receipt.js";
 // ISO 4217's "no currency" code keeps existing string-based storage compatible.
 export const UNKNOWN_CURRENCY = "XXX";
 
+// Itemly currently enters and displays hundredths. Pin the supported subset
+// so a phone's ICU version cannot change what the service will confirm.
+export const supportedCurrencies = [
+  "CAD", "EUR", "USD", "GBP",
+  ...`AED AMD AOA ARS AUD AWG AZN BAM BBD BDT BMD BND BOB BRL BSD BTN BWP BYN BZD
+     CDF CHF CNY CRC CUP CVE CZK DKK DOP DZD EGP ERN ETB FJD FKP GEL GHS GIP GMD
+     GTQ GYD HKD HNL HTG ILS INR JMD KES KGS KHR KYD KZT LKR LRD LSL MAD MDL MKD
+     MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD PAB PEN PGK PHP
+     PLN QAR RON RSD RUB SAR SBD SCR SDG SEK SGD SHP SLE SRD SSP STN SZL THB TJS
+     TMT TOP TRY TTD TWD TZS UAH UYU UZS VES WST XCD XCG ZAR ZMW ZWG`.split(/\s+/)
+] as const;
+
 export function normalizeCurrency(value: unknown): string {
   if (typeof value !== "string") return UNKNOWN_CURRENCY;
   const code = value.trim().toUpperCase();
@@ -10,16 +22,17 @@ export function normalizeCurrency(value: unknown): string {
 }
 
 export function isKnownCurrency(value: unknown): value is string {
-  return typeof value === "string" && /^[A-Z]{3}$/.test(value) && value !== UNKNOWN_CURRENCY;
+  return typeof value === "string" && supportedCurrencies.includes(value);
 }
 
-function isCurrencyPath(path: string): boolean {
-  return path === "currency" || path === "/currency";
+export function isCurrencyPath(path: string): boolean {
+  return /^\/?currency$/i.test(path.trim());
 }
 
 export function needsCurrencyReview(draft: ReceiptDraft): boolean {
   return !isKnownCurrency(draft.currency)
-    || ["uncertain", "not_visible"].includes(draft.fieldSources.currency ?? "")
+    || Object.entries(draft.fieldSources).some(([path, source]) =>
+      isCurrencyPath(path) && source !== "extracted" && source !== "user_entered")
     || draft.uncertaintyFields.some(isCurrencyPath);
 }
 
@@ -38,7 +51,10 @@ export function confirmCurrency(draft: ReceiptDraft, currency: string): ReceiptD
   return {
     ...draft,
     currency,
-    fieldSources: { ...draft.fieldSources, currency: "user_entered" },
+    fieldSources: {
+      ...Object.fromEntries(Object.entries(draft.fieldSources).filter(([path]) => !isCurrencyPath(path))),
+      currency: "user_entered"
+    },
     uncertaintyFields: draft.uncertaintyFields.filter((path) => !isCurrencyPath(path))
   };
 }

@@ -10,7 +10,7 @@ export function setTaxTreatment(draft: ReceiptDraft, taxTreatment: NonNullable<R
 }
 
 // Imports and saved receipts can refer to the same item field in three ways.
-export function decimalFieldPaths(index: number, key: "quantity" | "packageSize") {
+export function itemFieldPaths(index: number, key: "quantity" | "packageSize" | "unitPriceMinor" | "lineTotalMinor") {
   return [`items[${index}].${key}`, `items.${index}.${key}`, `/items/${index}/${key}`];
 }
 
@@ -38,7 +38,7 @@ export function updateReceiptItem(draft: ReceiptDraft, item: ReceiptItem): Recei
   for (const key of ["quantity", "packageSize"] as const) {
     const value = item[key];
     if (value === previous[key]) continue;
-    const paths = decimalFieldPaths(index, key);
+    const paths = itemFieldPaths(index, key);
     if (value !== null && exactDecimalPattern.test(value)) {
       if (previous.uncertainties.includes(key) || paths.some((path) => uncertaintyFields.includes(path) || fieldSources[path] === "uncertain")) {
         reviewOnClear.add(key);

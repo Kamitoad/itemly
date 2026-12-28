@@ -19,9 +19,12 @@ export default function ItemCard({ item, index, currency, expanded, onToggle, on
         <button className="item-main" onClick={onToggle}>
           <span className="item-number">{String(index + 1).padStart(2, "0")}</span>
           <span className="item-copy">
-            <strong>{item.normalizedName || "Unbenannter Artikel"}</strong>
+            <strong>{item.normalizedName || item.rawName || "Unbenannter Artikel"}</strong>
             <small>{[item.quantity && `${item.quantity} ${item.quantityUnit ?? ""}`, item.packageSize && `${item.packageSize} ${item.packageUnit ?? ""}`].filter(Boolean).join(" · ") || "Menge unbekannt"}</small>
-            {item.uncertainties.length > 0 && <em><AlertIcon /> Unsichere Erkennung</em>}
+            {item.uncertainties.length > 0 && <em><AlertIcon /> Unsichere Erkennung
+              {item.uncertainties.includes("lineTotalMinor") && " · Positionssumme"}
+              {item.uncertainties.includes("unitPriceMinor") && " · Stückpreis"}
+            </em>}
           </span>
           <span className="item-price">{formatMoney(item.lineTotalMinor, currency)}<small>{expanded ? "Schließen" : "Bearbeiten"} <ChevronIcon up={expanded} /></small></span>
         </button>

@@ -262,6 +262,18 @@ describe("phone-local receipt adapter", () => {
     expect(state.images.size).toBe(1);
   });
 
+  it("restores formerly accepted currency codes without authorizing new confirmations", async () => {
+    const backup = await createBackupFixture();
+    const row = backup.receipts.find((entry) => entry.status === "confirmed")!;
+    row.draft_json = JSON.stringify({ ...JSON.parse(row.draft_json), currency: "ZZZ" });
+    clearDatabase();
+    await nativeApi.restoreNativeBackup(backup);
+    const { receipt } = await nativeApi.loadReceipt(row.id);
+    expect(receipt).toMatchObject({ status: "confirmed", draft: { currency: "ZZZ" } });
+    await expect(nativeApi.saveReceipt({ clientMutationId: createUuid(), status: "confirmed",
+      draft: receipt.draft, attachment: null, extractionId: null })).rejects.toThrow("Währung");
+  });
+
   it("validates backup images, identities, relations, schema version and confirmed arithmetic before writing", async () => {
     const backup = await createBackupFixture();
     clearDatabase();
