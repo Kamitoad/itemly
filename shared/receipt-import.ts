@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { normalizeCurrency, UNKNOWN_CURRENCY } from "./currency.js";
-import { decimalFieldPaths, flagDecimalField } from "./receipt-edit.js";
+import { flagDecimalField, itemFieldPaths, normalizeAmountPath } from "./receipt-edit.js";
 import {
   createEmptyDraft,
   createUuid,
@@ -15,7 +15,7 @@ import {
 const importedItemSchema = z.object({
   lineNumber: z.number().int().positive().nullable().default(null),
   rawName: z.string().max(500).nullable().default(null),
-  normalizedName: z.string().max(200).default(""),
+  normalizedName: z.string().max(200).nullish().transform((value) => value ?? ""),
   description: z.string().max(500).nullable().default(null),
   brand: z.string().max(500).nullable().default(null),
   sku: z.string().max(500).nullable().default(null),
@@ -159,7 +159,7 @@ function normalizeLineBreaks(value: string | null): string | null {
 
 function normalizeItemUncertainties(values: string[]): string[] {
   return [...new Set(values
-    .map((value) => value.trim())
+    .map((value) => normalizeAmountPath(value.trim()))
     .filter(Boolean)
     .map((value) => value.length <= 100 ? value : `${value.slice(0, 97).trimEnd()}...`)
   )].slice(0, 20);
@@ -174,8 +174,28 @@ const provenanceValues = new Set<Provenance>([
   "not_applicable"
 ]);
 
-function isTaxTreatmentPath(path: string) {
+export function isTaxTreatmentPath(path: string) {
   return /^\/?taxTreatment$/i.test(path.trim());
+}
+
+export function printedSource(value: unknown) {
+  return typeof value === "string" && value.trim().toLowerCase() === "extracted" ? "extracted" : "uncertain";
+}
+
+// Apply only to incoming evidence. A later local choice is a user decision.
+export function resolveImportedTaxTreatment(
+  { taxTotalMinor, taxTreatment, fieldSources, uncertaintyFields }:
+    Pick<ReceiptDraft, "taxTotalMinor" | "taxTreatment" | "fieldSources" | "uncertaintyFields">
+) {
+  if (!taxTotalMinor) {
+    delete fieldSources.taxTreatment;
+    return "unknown";
+  }
+  if (!taxTreatment || taxTreatment === "unknown" || hasDisputedTaxTreatment({ fieldSources, uncertaintyFields })) {
+    fieldSources.taxTreatment = "uncertain";
+    return "unknown";
+  }
+  return taxTreatment;
 }
 
 export function normalizeImportedReceipt(extracted: ImportedReceipt): ReceiptDraft {
@@ -186,18 +206,22 @@ export function normalizeImportedReceipt(extracted: ImportedReceipt): ReceiptDra
     // provider label to printed evidence for a tax treatment.
     if (isTaxTreatmentPath(path)) {
       if (fieldSources.taxTreatment !== "uncertain") {
-        fieldSources.taxTreatment = source.trim().toLowerCase() === "extracted" ? "extracted" : "uncertain";
+        fieldSources.taxTreatment = printedSource(source);
       }
       continue;
     }
-    fieldSources[path] = provenanceValues.has(source as Provenance) ? source as Provenance : "extracted";
+    const key = normalizeAmountPath(path);
+    if (fieldSources[key] === "uncertain" || fieldSources[key] === "not_visible") continue;
+    const normalized = source.trim().toLowerCase();
+    if (normalized === "uncertain" || normalized === "not_visible") fieldSources[key] = normalized;
+    else fieldSources[key] = provenanceValues.has(source as Provenance) ? source as Provenance : "extracted";
   }
   for (const [key, value] of Object.entries(extracted)) {
     if (value !== null && key !== "fieldSources" && key !== "uncertaintyFields" && !(key in fieldSources)) {
       fieldSources[key] = "extracted";
     }
   }
-  const uncertaintyFields = extracted.uncertaintyFields.map((path) => isTaxTreatmentPath(path) ? "taxTreatment" : path);
+  const uncertaintyFields = extracted.uncertaintyFields.map((path) => isTaxTreatmentPath(path) ? "taxTreatment" : normalizeAmountPath(path));
   for (const path of uncertaintyFields) fieldSources[path] = "uncertain";
   if (extracted.currency === UNKNOWN_CURRENCY) {
     fieldSources.currency = "uncertain";
@@ -208,12 +232,9 @@ export function normalizeImportedReceipt(extracted: ImportedReceipt): ReceiptDra
     ? taxAdjustments.reduce((sum, adjustment) => sum + adjustment.amountMinor, 0)
     : null;
   const taxTotalMinor = extracted.taxTotalMinor ?? derivedTaxTotal;
-  const taxTreatment = !taxTotalMinor || hasDisputedTaxTreatment({ fieldSources, uncertaintyFields })
-    ? "unknown" : extracted.taxTreatment;
-  if (taxTreatment === "unknown") {
-    if (taxTotalMinor) fieldSources.taxTreatment = "uncertain";
-    else delete fieldSources.taxTreatment;
-  }
+  const taxTreatment = resolveImportedTaxTreatment({
+    taxTotalMinor, taxTreatment: extracted.taxTreatment, fieldSources, uncertaintyFields
+  });
   const adjustments = extracted.adjustments.flatMap((adjustment) => {
     const normalizedType = adjustment.type.toLowerCase();
     if (normalizedType === "tax") return [];
@@ -240,7 +261,7 @@ export function normalizeImportedReceipt(extracted: ImportedReceipt): ReceiptDra
       const decimals = { quantity: normalizeDecimal(item.quantity), packageSize: normalizeDecimal(item.packageSize) };
       const invalid = (["quantity", "packageSize"] as const).filter((key) => item[key] !== null && decimals[key] === null);
       for (const key of invalid) {
-        flagDecimalField(decimalFieldPaths(index, key), fieldSources, uncertaintyFields);
+        flagDecimalField(itemFieldPaths(index, key), fieldSources, uncertaintyFields);
       }
       // Always show the local warning, even at the receipt or item warning limit.
       const uncertainties = normalizeItemUncertainties([...invalid, ...item.uncertainties]);

@@ -18,6 +18,8 @@ import { Capacitor } from "@capacitor/core";
 import { groupHistoryEntries } from "./history";
 import { selectNativeImage } from "./native/image-picker";
 import { applyCurrencyPreference, isKnownCurrency, needsCurrencyReview } from "../shared/currency";
+import { scanFailureMessages } from "../shared/automatic-scan";
+import { reviewWarnings } from "../shared/receipt-edit";
 import { currencyToRemember, readLastCurrency, writeLastCurrency } from "./currency-preference";
 import {
   extractReceipt,
@@ -173,7 +175,8 @@ export default function App() {
       if (result.extraction.duplicateReceiptId) {
         setNotice({ tone: "warning", message: "Dieses Bonbild wurde bereits gespeichert. Du kannst die vorhandene Version im Verlauf öffnen." });
       } else if (result.extraction.status === "failed") {
-        setNotice({ tone: "warning", message: "Die automatische Auswertung ist fehlgeschlagen. Das Bild bleibt erhalten; bitte erfasse die Werte manuell." });
+        const reason = scanFailureMessages[result.extraction.failure ?? "provider"];
+        setNotice({ tone: "warning", message: `${reason} Das Bild bleibt erhalten. Bitte erfasse die Werte manuell.` });
       } else if (result.extraction.status === "manual") {
         setNotice({ tone: "warning", message: "Kein KI-Dienst ist eingerichtet. Das Bild ist bereit für die manuelle Erfassung." });
       } else {
@@ -601,7 +604,7 @@ function SaveScreen({ draft, imageUrl, onBack, onSave, saving, editing }: {
         {imageUrl ? <img src={imageUrl} alt="Originalbon" /> : <div className="final-placeholder"><ReceiptLargeIcon /></div>}
         <div className="final-merchant"><small>{draft.purchasedDate ?? "Datum unbekannt"}</small><h2>{draft.merchantName ?? "Händler unbekannt"}</h2><p>{calculations.positionCount} Positionen · {draft.paymentMethod ?? "Zahlung unbekannt"}</p></div>
         <div className="final-total"><span>Gesamtbetrag</span><strong>{formatMoney(draft.totalMinor, draft.currency)}</strong></div>
-        <StatusPill calculations={calculations} uncertaintyCount={draft.uncertaintyFields.length} currencyNeedsReview={currencyNeedsReview} compact />
+        <StatusPill calculations={calculations} uncertaintyCount={reviewWarnings(draft).size} currencyNeedsReview={currencyNeedsReview} compact />
       </div>
       {(calculations.taxAmountNeedsReview || calculations.taxNeedsReview || calculations.discountNeedsReview)
         ? <div className="save-warning"><AlertIcon /><p><strong>Bonabgleich offen</strong><span>
@@ -702,7 +705,7 @@ function DetailScreen({ receipt, onBack, onNew, onEdit, onDelete, onRestore, sav
         <div><div className="eyebrow">Gespeicherter Einkauf</div><h1>{draft.merchantName ?? "Händler unbekannt"}</h1><p>{draft.purchasedDate ?? "Datum unbekannt"}{draft.purchasedTime ? ` · ${draft.purchasedTime}` : ""}</p></div>
         <div className="detail-amount"><span>Gesamt</span><strong>{formatMoney(draft.totalMinor, draft.currency)}</strong></div>
       </div>
-      <StatusPill calculations={calculations} uncertaintyCount={draft.uncertaintyFields.length} currencyNeedsReview={needsCurrencyReview(draft)} />
+      <StatusPill calculations={calculations} uncertaintyCount={reviewWarnings(draft).size} currencyNeedsReview={needsCurrencyReview(draft)} />
       <div className="detail-grid">
         {receipt.attachment && <ReceiptImage key={`${receipt.id}:${receipt.attachment.imageUrl}`} attachment={receipt.attachment} warning={receipt.attachmentWarning} />}
         <div className="detail-facts section-card">

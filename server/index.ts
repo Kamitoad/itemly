@@ -9,7 +9,7 @@ import { attachmentTokenSchema, createEmptyDraft, saveReceiptSchema, updateRecei
 import { parsePastedReceiptJson, ReceiptImportError } from "../shared/receipt-import.js";
 import { openDatabase } from "./database.js";
 import { createBackupPayload } from "./backup.js";
-import { configuredExtractor } from "./extraction.js";
+import { configuredExtractor, ScanError } from "./extraction.js";
 import {
   findDuplicateByHash,
   getReceipt,
@@ -101,7 +101,7 @@ app.post("/api/extractions", upload.single("receipt"), async (request, response,
         }
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unbekannter Extraktionsfehler";
+      const failure = error instanceof ScanError ? error.failure.kind : "provider";
       const fallback = createEmptyDraft();
       storePendingExtraction(db, {
         id: extractionId,
@@ -110,7 +110,7 @@ app.post("/api/extractions", upload.single("receipt"), async (request, response,
         status: "failed",
         rawResult: null,
         uncertaintyFields: [],
-        validationErrors: [message]
+        validationErrors: [failure]
       });
       return response.status(201).json({
         draft: fallback,
@@ -120,10 +120,10 @@ app.post("/api/extractions", upload.single("receipt"), async (request, response,
           provider: extractor.provider,
           model: extractor.model,
           status: "failed",
+          failure,
           disclosure: "Die automatische Auswertung ist fehlgeschlagen. Das Bild wurde beibehalten; alle Daten können manuell erfasst werden.",
           duplicateReceiptId
-        },
-        extractionError: message
+        }
       });
     }
   } catch (error) {

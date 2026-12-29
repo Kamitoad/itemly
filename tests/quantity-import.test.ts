@@ -27,6 +27,9 @@ const cases = [
 
 const input = {
   currency: "EUR", totalMinor: 149 * cases.length,
+  // Keep the price evidence explicit to isolate quantity and package warnings.
+  fieldSources: { totalMinor: "extracted", ...Object.fromEntries(cases.flatMap((_, index) =>
+    ["unitPriceMinor", "lineTotalMinor"].map((key) => [`items[${index}].${key}`, "extracted"]))) },
   items: cases.map(([value], i) => ({
     rawName: `PRINTED ${i}`, quantity: value, packageSize: value, unitPriceMinor: 149, lineTotalMinor: 149
   }))

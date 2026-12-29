@@ -1,12 +1,15 @@
 import type { AttachmentToken, ExtractionResponse, SaveReceiptRequest, UpdateReceiptRequest, ReceiptMutationRequest } from "../shared/receipt.js";
 import { Capacitor } from "@capacitor/core";
+import { readScanResponse } from "../shared/automatic-scan.js";
+import { parseScanJson } from "../shared/scan-json.js";
 import * as nativeApi from "./native/api.js";
 
 import type { AppConfig, HistoryEntry, StoredReceipt } from "../shared/receipt-api.js";
 export type { AppConfig, HistoryEntry, StoredReceipt } from "../shared/receipt-api.js";
 
-async function json<T>(input: RequestInfo, init?: RequestInit): Promise<T> {
+async function json<T>(input: RequestInfo, init?: RequestInit, decode?: (text: string) => T): Promise<T> {
   const response = await fetch(input, init);
+  if (response.ok && decode) return decode(await response.text());
   const body = await response.json().catch(() => ({})) as { error?: string };
   if (!response.ok) throw new Error(body.error || `Anfrage fehlgeschlagen (${response.status})`);
   return body as T;
@@ -22,11 +25,15 @@ export function prepareReceiptImage(file: File): Promise<AttachmentToken | null>
   return Promise.resolve(null);
 }
 
-export async function extractReceipt(file: File): Promise<ExtractionResponse & { extractionError?: string }> {
-  if (Capacitor.isNativePlatform()) return nativeApi.extractReceipt(file);
+export async function extractReceipt(file: File): Promise<ExtractionResponse> {
+  if (Capacitor.isNativePlatform()) return readScanResponse(await nativeApi.extractReceipt(file));
   const data = new FormData();
   data.append("receipt", file);
-  return json<ExtractionResponse & { extractionError?: string }>("/api/extractions", { method: "POST", body: data });
+  return json("/api/extractions", { method: "POST", body: data }, (text) => {
+    const decoded = parseScanJson(text, "envelope");
+    if (decoded.kind !== "json") throw new Error("Die Antwort des Dienstes ist ungültig.");
+    return readScanResponse(decoded.value);
+  });
 }
 
 export async function importChatGptReceipt(content: string, file: File | null): Promise<ExtractionResponse> {

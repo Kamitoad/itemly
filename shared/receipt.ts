@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { UNKNOWN_CURRENCY } from "./currency.js";
+import { isKnownCurrency, UNKNOWN_CURRENCY } from "./currency.js";
 
 export const provenanceSchema = z.enum([
   "extracted",
@@ -102,6 +102,9 @@ export const attachmentTokenSchema = z.object({
   imageUrl: z.string()
 });
 
+export const scanFailureSchema = z.enum(["malformed", "invalid", "refused", "unreadable", "provider", "transport", "timeout"]);
+export type ScanFailure = z.infer<typeof scanFailureSchema>;
+
 export const extractionResponseSchema = z.object({
   draft: receiptDraftSchema,
   attachment: attachmentTokenSchema.nullable(),
@@ -110,6 +113,7 @@ export const extractionResponseSchema = z.object({
     provider: z.string(),
     model: z.string().nullable(),
     status: z.enum(["completed", "manual", "failed"]),
+    failure: scanFailureSchema.optional(),
     disclosure: z.string(),
     duplicateReceiptId: z.string().uuid().nullable()
   })
@@ -303,7 +307,10 @@ export function createEmptyItem(lineNumber: number): ReceiptItem {
 
 export function formatMoney(minor: number | null, currency: string, locale = "de-DE"): string {
   if (minor === null) return "Unbekannt";
-  if (currency === UNKNOWN_CURRENCY) return new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(minor / 100);
+  if (!isKnownCurrency(currency)) {
+    const amount = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(minor / 100);
+    return currency === UNKNOWN_CURRENCY ? amount : `${amount} ${currency}`;
+  }
   return new Intl.NumberFormat(locale, { style: "currency", currency }).format(minor / 100);
 }
 

@@ -72,6 +72,30 @@ async function replace(user: User, input: HTMLInputElement, text: string) {
 }
 
 describe("rendered receipt review", () => {
+  it("deduplicates amount warnings and clears only corrected fields on pasted receipts", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", totalMinor: 399, items: [{ rawName: "RAW", lineTotalMinor: 399, uncertainties: ["lineTotalMinor"] }],
+      uncertaintyFields: ["/totalMinor", "items.0.lineTotalMinor", "/items/0/lineTotalMinor", "merchantName"],
+      fieldSources: { totalMinor: " UNCERTAIN ", "items[0].lineTotalMinor": "uncertain" }
+    }));
+    const { user } = await openImportedReview(draft);
+    expect(screen.getByText("3 unsichere Felder")).toBeTruthy();
+    const total = money("Gedruckter Gesamtbetrag");
+    await user.clear(total);
+    expect(screen.getByText("3 unsichere Felder")).toBeTruthy();
+    await user.type(total, "4,00");
+    expect(screen.getByText("2 unsichere Felder")).toBeTruthy();
+    await replace(user, money("Positionssumme"), "4,00");
+    expect(screen.getByText("1 unsicheres Feld")).toBeTruthy();
+    expect(screen.queryByText(/Unsichere Erkennung/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    const saved = vi.mocked(api.saveReceipt).mock.calls[0][0].draft;
+    expect(saved.uncertaintyFields).toEqual(["merchantName"]);
+    expect(saved.items[0]).toMatchObject({ rawName: "RAW", lineTotalMinor: 400, uncertainties: [] });
+    expect(saved.fieldSources).toMatchObject({ totalMinor: "user_entered", "/totalMinor": "user_entered",
+      "items[0].lineTotalMinor": "user_entered", "items.0.lineTotalMinor": "user_entered" });
+  });
+
   async function openDetail(receipt: StoredReceipt, trash = false) {
     const entry = { id: receipt.id, merchantName: receipt.draft.merchantName, purchasedDate: null, purchasedTime: null, scannedAt: receipt.scannedAt, totalMinor: receipt.draft.totalMinor, currency: "CAD", positionCount: 1, status: receipt.status, validationState: receipt.validationState };
     vi.mocked(api.loadHistory).mockImplementation(async (_search, requestedTrash = false) => ({ receipts: requestedTrash === trash ? [entry] : [] }));

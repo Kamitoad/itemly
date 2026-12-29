@@ -222,6 +222,7 @@ h2, h3, p { margin-top: 0; }
 .balance-badge svg { width: 14px; }
 .summary-rows { padding-top: 10px; }
 .summary-rows > div > span { overflow-wrap: anywhere; }
+.amount-hint { display: block; margin-top: 4px; color: var(--warning); font-size: 12px; font-weight: 700; }
 .amount-review { margin-top: 12px; font-size: 13px; line-height: 1.5; }
 .amount-review label { display: block; margin-bottom: 6px; font-weight: 700; }
 .amount-review p { color: var(--warning); margin: 0 0 8px; }

@@ -10,8 +10,57 @@ export function setTaxTreatment(draft: ReceiptDraft, taxTreatment: NonNullable<R
 }
 
 // Imports and saved receipts can refer to the same item field in three ways.
-export function decimalFieldPaths(index: number, key: "quantity" | "packageSize") {
+export function itemFieldPaths(index: number, key: "quantity" | "packageSize" | typeof itemAmounts[number]) {
   return [`items[${index}].${key}`, `items.${index}.${key}`, `/items/${index}/${key}`];
+}
+
+export const receiptAmounts = ["totalMinor", "subtotalMinor", "taxTotalMinor", "receiptDiscountMinor"] as const;
+export const itemAmounts = ["unitPriceMinor", "lineTotalMinor", "discountMinor", "taxMinor"] as const;
+
+// Keep free-form evidence intact. Only normalize recognized money field names.
+export function normalizeAmountPath(path: string): string {
+  const match = /^(\/?|items\[\d+\]\.|items\.\d+\.|\/items\/\d+\/)([a-z]+)$/i.exec(path.trim());
+  if (!match) return path;
+  const prefix = match[1].toLowerCase();
+  const keys = prefix.length > 1 ? itemAmounts : [...receiptAmounts, ...itemAmounts];
+  const key = keys.find((name) => name.toLowerCase() === match[2].toLowerCase());
+  return key ? prefix + key : path;
+}
+
+// Use the same key for the summary and the field, without rewriting stored paths.
+export function reviewWarnings(draft: ReceiptDraft): Set<string> {
+  const warnings = new Set(draft.uncertaintyFields);
+  function include(paths: string[], local = false) {
+    const uncertain = paths.some((path) => warnings.has(path)
+      || draft.fieldSources[path] === "uncertain" || draft.fieldSources[path] === "not_visible");
+    if (!local && !uncertain) return;
+    for (const alias of paths.slice(1)) warnings.delete(alias);
+    warnings.add(paths[0]);
+  }
+  for (const key of receiptAmounts) include([key, "/" + key]);
+  draft.items.forEach((item, index) => {
+    for (const key of itemAmounts) include(itemFieldPaths(index, key), item.uncertainties.includes(key));
+  });
+  draft.adjustments.forEach((_, index) => include([`adjustments[${index}].amountMinor`]));
+  return warnings;
+}
+
+// Only change the new draft's metadata. Keep the original extraction intact.
+function resolvePaths(draft: ReceiptDraft, paths: string[]) {
+  for (const path of paths) {
+    if (Object.hasOwn(draft.fieldSources, path)) draft.fieldSources[path] = "user_entered";
+  }
+  draft.uncertaintyFields = draft.uncertaintyFields.filter((path) => !paths.includes(path));
+}
+
+export function editReceiptField<K extends keyof ReceiptDraft>(draft: ReceiptDraft, key: K, value: ReceiptDraft[K]): ReceiptDraft {
+  const next = { ...draft, [key]: value, fieldSources: { ...draft.fieldSources } };
+  if (receiptAmounts.some((name) => key === name)) {
+    if (value === null && reviewWarnings(draft).has(key)) return next;
+    resolvePaths(next, [key, "/" + key]);
+  }
+  next.fieldSources[key] = "user_entered";
+  return next;
 }
 
 // Both import and clearing a correction must respect existing path aliases and limits.
@@ -28,17 +77,23 @@ export function updateReceiptItem(draft: ReceiptDraft, item: ReceiptItem): Recei
   const index = draft.items.findIndex((current) => current.id === item.id);
   if (index < 0) return draft;
   const items = [...draft.items];
-  items[index] = item;
   const previous = draft.items[index];
-  if (previous.quantity === item.quantity && previous.packageSize === item.packageSize) return { ...draft, items };
+  const changedPrices = itemAmounts.filter((key) => item[key] !== null && item[key] !== previous[key]);
+  const next = { ...draft, items, fieldSources: { ...draft.fieldSources } };
+  for (const key of changedPrices) {
+    resolvePaths(next, itemFieldPaths(index, key));
+    item = { ...item, uncertainties: item.uncertainties.filter((name) => name !== key) };
+  }
+  items[index] = item;
+  if (previous.quantity === item.quantity && previous.packageSize === item.packageSize) return next;
   const reviewOnClear = new Set(previous.reviewOnClear);
-  const fieldSources = { ...draft.fieldSources };
-  let uncertaintyFields = [...draft.uncertaintyFields];
+  const fieldSources = next.fieldSources;
+  let uncertaintyFields = [...next.uncertaintyFields];
   let uncertainties = item.uncertainties;
   for (const key of ["quantity", "packageSize"] as const) {
     const value = item[key];
     if (value === previous[key]) continue;
-    const paths = decimalFieldPaths(index, key);
+    const paths = itemFieldPaths(index, key);
     if (value !== null && exactDecimalPattern.test(value)) {
       if (previous.uncertainties.includes(key) || paths.some((path) => uncertaintyFields.includes(path) || fieldSources[path] === "uncertain")) {
         reviewOnClear.add(key);

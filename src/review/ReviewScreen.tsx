@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { calculateReceipt, createEmptyItem, formatMoney, taxTreatmentSchema, type ReceiptDraft, type ReceiptItem } from "../../shared/receipt.js";
-import { replaceReceiptItems, setTaxTreatment, updateReceiptItem } from "../../shared/receipt-edit.js";
-import { confirmCurrency, isKnownCurrency, needsCurrencyReview, UNKNOWN_CURRENCY } from "../../shared/currency.js";
+import { editReceiptField, replaceReceiptItems, reviewWarnings, setTaxTreatment, updateReceiptItem } from "../../shared/receipt-edit.js";
+import { confirmCurrency, isKnownCurrency, needsCurrencyReview, supportedCurrencies, UNKNOWN_CURRENCY } from "../../shared/currency.js";
 import { AlertIcon, ArrowIcon, BasketIcon, CalculatorIcon, CardIcon, CheckIcon, ReceiptIcon, StoreIcon } from "../components/icons.js";
 import StatusPill from "../components/StatusPill.js";
 import ItemCard from "./ItemCard.js";
@@ -40,6 +40,9 @@ export default function ReviewScreen({
   const [expandedId, setExpandedId] = useState<string | null>(focusedItemId ?? draft.items[0]?.id ?? null);
   const [removed, setRemoved] = useState<{ item: ReceiptItem; index: number; snapshot: ReceiptDraft } | null>(null);
   const calculations = useMemo(() => calculateReceipt(draft), [draft]);
+  const warnings = useMemo(() => reviewWarnings(draft), [draft]);
+  const discountRowsUncertain = draft.adjustments.some((row, index) =>
+    row.type === "receipt_discount" && warnings.has(`adjustments[${index}].amountMinor`));
   const { taxAmountNeedsReview, taxNeedsReview, discountNeedsReview, discountRowsMinor } = calculations;
   const { receiptDiscountMinor, taxTotalMinor, taxRowsMinor } = draft;
 
@@ -57,7 +60,7 @@ export default function ReviewScreen({
 
   function field<K extends keyof ReceiptDraft>(key: K, value: ReceiptDraft[K]) {
     if (key === "currency") return onChange(confirmCurrency(draft, value as string));
-    const next: ReceiptDraft = { ...draft, [key]: value, fieldSources: { ...draft.fieldSources, [key]: "user_entered" } };
+    const next = editReceiptField(draft, key, value);
     if (key === "receiptDiscountMinor") delete next.discountConfirmation;
     if (key === "taxTotalMinor") delete next.taxConfirmation;
     onChange(key === "taxTotalMinor" && !value ? setTaxTreatment(next, "unknown") : next);
@@ -95,7 +98,7 @@ export default function ReviewScreen({
 
       {editing && <div className="edit-notice"><p>Du bearbeitest den bestehenden Beleg. Originalbild und ursprüngliche Auswertung bleiben erhalten.</p><button className="text-button" onClick={onCancel}>Bearbeitung abbrechen</button></div>}
 
-      <StatusPill calculations={calculations} uncertaintyCount={draft.uncertaintyFields.length} currencyNeedsReview={needsCurrencyReview(draft)} />
+      <StatusPill calculations={calculations} uncertaintyCount={warnings.size} currencyNeedsReview={needsCurrencyReview(draft)} />
       {showImage && imageUrl && <div className="receipt-image-panel"><img src={imageUrl} alt="Originaler Kassenbon" /></div>}
 
       <section className="section-card metadata-card">
@@ -121,6 +124,7 @@ export default function ReviewScreen({
               key={item.id}
               item={item}
               index={index}
+              warnings={warnings}
               currency={draft.currency}
               expanded={expandedId === item.id}
               onToggle={() => { if (canLeaveItem()) setExpandedId(expandedId === item.id ? null : item.id); }}
@@ -145,13 +149,14 @@ export default function ReviewScreen({
         <div className="summary-heading"><div><span className="section-icon"><CalculatorIcon /></span><h2>Bonabgleich</h2></div><span className="balance-badge">{calculations.isBalanced ? <><CheckIcon /> Stimmt überein</> : <><AlertIcon /> Prüfung nötig</>}</span></div>
         <div className="summary-rows">
           <SummaryMoney label="Summe der Positionen" value={calculations.itemsTotalMinor} currency={draft.currency} readOnly />
-          <SummaryMoney label="Gedruckte Zwischensumme" value={draft.subtotalMinor} currency={draft.currency} onChange={(value) => field("subtotalMinor", value)} />
-          <SummaryMoney label="Rabatte auf den Gesamtbon" value={draft.receiptDiscountMinor} currency={draft.currency} onChange={(value) => field("receiptDiscountMinor", value)} />
-          {draft.receiptDiscountMinor === null && discountRowsMinor !== null &&
-            <SummaryMoney label="Rabatt aus Bonzeilen" value={discountRowsMinor} currency={draft.currency} readOnly />}
-          {draft.adjustments.filter((row) => row.type !== "receipt_discount").map((row) =>
-            <SummaryMoney key={row.id} label={adjustmentLabel(row)} value={row.amountMinor} currency={draft.currency} readOnly />)}
-          <SummaryMoney label="Steuern" value={draft.taxTotalMinor} currency={draft.currency} onChange={(value) => field("taxTotalMinor", value)} />
+          <SummaryMoney label="Gedruckte Zwischensumme" value={draft.subtotalMinor} uncertain={warnings.has("subtotalMinor")} currency={draft.currency} onChange={(value) => field("subtotalMinor", value)} />
+          <SummaryMoney label="Rabatte auf den Gesamtbon" value={draft.receiptDiscountMinor} uncertain={warnings.has("receiptDiscountMinor")} currency={draft.currency} onChange={(value) => field("receiptDiscountMinor", value)} />
+          {(draft.receiptDiscountMinor === null || discountRowsUncertain) && discountRowsMinor !== null &&
+            <SummaryMoney label="Rabatt aus Bonzeilen" value={discountRowsMinor} uncertain={discountRowsUncertain} currency={draft.currency} readOnly />}
+          {draft.adjustments.map((row, index) => row.type !== "receipt_discount" &&
+            <SummaryMoney key={row.id} label={adjustmentLabel(row)} value={row.amountMinor}
+              uncertain={warnings.has(`adjustments[${index}].amountMinor`)} currency={draft.currency} readOnly />)}
+          <SummaryMoney label="Steuern" value={draft.taxTotalMinor} uncertain={warnings.has("taxTotalMinor")} currency={draft.currency} onChange={(value) => field("taxTotalMinor", value)} />
         </div>
         {discountNeedsReview && receiptDiscountMinor !== null && discountRowsMinor !== null && (
           <div className="amount-review">
@@ -186,7 +191,7 @@ export default function ReviewScreen({
           </div>
         )}
         <div className="summary-rows">
-          <SummaryMoney label="Gedruckter Gesamtbetrag" value={draft.totalMinor} currency={draft.currency} onChange={(value) => field("totalMinor", value)} emphasized />
+          <SummaryMoney label="Gedruckter Gesamtbetrag" value={draft.totalMinor} uncertain={warnings.has("totalMinor")} currency={draft.currency} onChange={(value) => field("totalMinor", value)} emphasized />
           <SummaryMoney label="Aus Daten berechnet" value={calculations.calculatedTotalMinor} currency={draft.currency} readOnly emphasized />
         </div>
         {taxAmountNeedsReview || taxNeedsReview || discountNeedsReview ? (
@@ -214,16 +219,18 @@ export default function ReviewScreen({
 function CurrencyField({ draft, onConfirm }: { draft: ReceiptDraft; onConfirm: (currency: string) => void }) {
   const pending = needsCurrencyReview(draft);
   const known = isKnownCurrency(draft.currency);
-  const options = [...new Set(["CAD", "EUR", "USD", "GBP", ...(known ? [draft.currency] : [])])];
   return <div className={`field wide currency-field ${pending ? "needs-review" : ""}`}>
     <label htmlFor="receipt-currency">Währung{pending ? " · Bitte prüfen" : ""}</label>
     <div className="currency-controls">
-      <select id="receipt-currency" value={draft.currency} aria-describedby={pending ? "currency-hint" : undefined} aria-invalid={pending} onChange={(event) => onConfirm(event.target.value)}>
+      <select id="receipt-currency" value={known ? draft.currency : UNKNOWN_CURRENCY} aria-describedby={pending ? "currency-hint" : undefined} aria-invalid={pending} onChange={(event) => onConfirm(event.target.value)}>
         <option value={UNKNOWN_CURRENCY}>Bitte Währung wählen</option>
-        {options.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
+        {supportedCurrencies.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
       </select>
       {pending && known && <button className="button secondary compact" onClick={() => onConfirm(draft.currency)}>{draft.currency} bestätigen</button>}
     </div>
-    {pending && <p id="currency-hint" role="status">{known ? `Die Währung wurde nicht sicher erkannt. ${draft.currency} ist vorbelegt – bitte bestätigen oder ändern.` : "Die Währung fehlt oder wurde nicht erkannt. Bitte auswählen; dein JSON musst du dafür nicht ändern."}</p>}
+    {pending && <p id="currency-hint" role="status">{known
+      ? `Die Währung wurde nicht sicher erkannt. ${draft.currency} ist vorbelegt – bitte bestätigen oder ändern.`
+      : draft.currency === UNKNOWN_CURRENCY ? "Die Währung fehlt oder wurde nicht erkannt. Bitte auswählen."
+      : `${draft.currency} wird nicht unterstützt. Bitte prüfe die Währung und die Beträge auf dem Bon.`}</p>}
   </div>;
 }

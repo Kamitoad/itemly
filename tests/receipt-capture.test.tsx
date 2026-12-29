@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { calculateReceipt, createEmptyDraft, createEmptyItem, createUuid, type ExtractionResponse } from "../shared/receipt.js";
 import App from "../src/App.js";
+import { classifyScan, readScanResponse } from "../shared/automatic-scan.js";
 import * as api from "../src/api.js";
 import { selectNativeImage } from "../src/native/image-picker.js";
 
@@ -93,6 +94,95 @@ function expectNoWrite() {
 }
 
 describe("receipt capture ownership", () => {
+  it.each([
+    ["totalMinor", "uncertain", "Gedruckter Gesamtbetrag"],
+    ["totalMinor", "estimated", "Gedruckter Gesamtbetrag"],
+    ["items[0].lineTotalMinor", "guessed", "Positionssumme"],
+    ["items.0.lineTotalMinor", "USER_ENTERED", "Positionssumme"],
+    ["items[0].lineTotalMinor", "UNCERTAIN", "Positionssumme"],
+    ["items.0.lineTotalMinor", "uncertain", "Positionssumme"],
+    ["/items/0/unitPriceMinor", " Not_Visible ", "Stückpreis"]
+  ])("shows an amount warning from %s (%s) without changing save policy", async (path, source, label) => {
+    const input = { currency: "EUR", totalMinor: 399, fieldSources: {
+      totalMinor: "extracted", "items[0].unitPriceMinor": "extracted", "items[0].lineTotalMinor": "extracted", [path]: source },
+      items: [{ rawName: "BREAD", unitPriceMinor: 399, lineTotalMinor: 399 }] };
+    const result = classifyScan({ kind: "content", content: JSON.stringify(input) });
+    if (result.kind !== "review") throw Error(result.kind);
+    const click = start();
+    const pending = await pendingScan(click);
+    await act(async () => pending.resolve(readScanResponse({ ...scan("a"), draft: result.draft })));
+    expect(screen.queryByText("Bereit zum Speichern")).toBeNull();
+    expect(screen.getByText("1 unsicheres Feld")).toBeTruthy();
+    const field = screen.getByRole("textbox", { name: new RegExp(label) });
+    expect(field.getAttribute("aria-describedby")).toBeTruthy();
+    expect(document.getElementById(field.getAttribute("aria-describedby")!)?.textContent).toContain("Bitte prüfen");
+    expect((field as HTMLInputElement).value).toBe("3,99");
+    await click("Weiter");
+    expect((screen.getByRole("button", { name: /Einkauf speichern/ }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText("1 unsicheres Feld")).toBeTruthy();
+    expectNoWrite();
+    expect(api.extractReceipt).toHaveBeenCalledOnce();
+    expect(result.rawResult).toEqual(input);
+  });
+
+  it("keeps warnings on the right adjustment after folding tax and grouping discounts", async () => {
+    const result = classifyScan({ kind: "content", content: JSON.stringify({
+      currency: "EUR", totalMinor: 399, taxTotalMinor: 19, taxTreatment: "included",
+      items: [{ rawName: "BREAD", lineTotalMinor: 399, discountMinor: 20 }],
+      adjustments: [{ type: "tax", amountMinor: 19 }, { type: "receipt_discount", amountMinor: 25 },
+        { type: "fee", amountMinor: 25 }],
+      fieldSources: { totalMinor: "extracted", taxTotalMinor: "extracted", "items[0].lineTotalMinor": "extracted",
+        "adjustments[0].amountMinor": "extracted", "adjustments[1].amountMinor": "estimated",
+        "/adjustments/2/amountMinor": "guess" }
+    }) });
+    if (result.kind !== "review") throw Error(result.kind);
+    const click = start();
+    const pending = await pendingScan(click);
+    await act(async () => pending.resolve(readScanResponse({ ...scan("a"), draft: result.draft })));
+    expect(screen.getByText("3 unsichere Felder")).toBeTruthy();
+    expect(screen.getByText(/Unsichere Erkennung · Rabatt/)).toBeTruthy();
+    for (const label of ["Rabatt aus Bonzeilen", "Gebühr"]) {
+      expect(screen.getByText(label).parentElement?.textContent).toContain("Bitte prüfen");
+    }
+    expect(screen.getByText("Steuern").parentElement?.textContent).not.toContain("Bitte prüfen");
+    expectNoWrite();
+  });
+
+  it("requires a supported currency and keeps the original price warning until review", async () => {
+    const click = start();
+    const pending = await pendingScan(click);
+    const result = scan("a");
+    result.draft.currency = "ZZZ";
+    result.draft.items[0].uncertainties = ["lineTotalMinor"];
+    await act(async () => pending.resolve(result));
+    expect(screen.getByText(/ZZZ wird nicht unterstützt/)).toBeTruthy();
+    expect(screen.getByText(/Unsichere Erkennung · Positionssumme/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Item a.*Unsichere Erkennung/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Als geprüft markieren" })).toBeTruthy();
+    await click("Weiter");
+    expect((screen.getByRole("button", { name: /Einkauf speichern/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Als Entwurf speichern" })).toBeTruthy();
+    await click("Zurück zur Prüfung");
+    fireEvent.change(screen.getByLabelText(/Währung/), { target: { value: "CHF" } });
+    await click("Weiter");
+    expect((screen.getByRole("button", { name: /Einkauf speichern/ }) as HTMLButtonElement).disabled).toBe(false);
+    expectNoWrite();
+    expect(api.extractReceipt).toHaveBeenCalledOnce();
+  });
+
+  it("shows the safe failure reason and retains the photo for manual entry", async () => {
+    const click = start();
+    const pending = await pendingScan(click);
+    const result = scan("a");
+    await act(async () => pending.resolve({ ...result, draft: createEmptyDraft(),
+      extraction: { ...result.extraction, status: "failed", failure: "unreadable" } }));
+    expect(screen.getByText(/Bon ist nicht lesbar/)).toBeTruthy();
+    await click("Originalbon");
+    expect(screen.getByRole("img", { name: /Originalbon|Kassenbon|Bonbild/ }).getAttribute("src")).toBe(result.attachment.imageUrl);
+    expectNoWrite();
+    expect(api.extractReceipt).toHaveBeenCalledOnce();
+  });
+
   it("never updates saved B with late results from photo A", async () => {
     const b = saved(scan("b"));
     vi.mocked(api.loadHistory).mockResolvedValue({ receipts: [{
