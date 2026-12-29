@@ -2,7 +2,7 @@ import { createEmptyDraft, type ReceiptDraft } from "../shared/receipt.js";
 import { z } from "zod";
 import { receiptImportShape } from "../shared/receipt-import.js";
 import { classifyScan, type FailedScan, type ScanInput } from "../shared/automatic-scan.js";
-import { parseScanJson } from "../shared/scan-json.js";
+import { parseScanJson, scanStopStatus } from "../shared/scan-json.js";
 
 export class ScanError extends Error {
   constructor(readonly failure: FailedScan, status?: number) {
@@ -28,8 +28,9 @@ function providerInput(body: string): ScanInput {
   const result = envelope.safeParse(payload.value);
   if (!result.success || result.data.error != null) return { kind: "provider" };
   const { message, finish_reason } = result.data.choices[0];
-  if (finish_reason === "content_filter" || message?.refusal || message?.status === "refused") return { kind: "refused" };
-  if (message?.status === "unreadable") return { kind: "unreadable" };
+  if (finish_reason === "content_filter" || message?.refusal) return { kind: "refused" };
+  const stop = scanStopStatus(message?.status);
+  if (stop) return { kind: stop };
   if (finish_reason && finish_reason !== "stop" && finish_reason !== "length") return { kind: "provider" };
   if (typeof message?.content !== "string") return { kind: "provider" };
   return { kind: "content", content: message.content };

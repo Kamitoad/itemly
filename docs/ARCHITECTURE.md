@@ -56,6 +56,8 @@ Atomic SQLite save + optional original image
 
 Check names in the original JSON before parsing can discard a previous value. Compare decoded keys within each object, so escaped spellings match and sibling items can reuse field names. Within model content only a root status can signal a stop. Refusal takes precedence over unreadable input. An ambiguous provider envelope is a provider failure. The client also rejects repeated keys in the serialized service response. Neither envelope can trigger a retry. The clipboard parser remains separate.
 
+Provider message and root model status values use the same case-insensitive comparison after trimming whitespace. A provider stop ends the attempt before inspecting model content. The service assigns fresh IDs to items and adjustments. The client preserves those IDs and rejects repeated UUIDs within either collection before editing, including case variants.
+
 Only a successful model result exposes a draft with extracted values. Keep raw evidence separate. Clear supplied verification, exclusions and amount confirmations. Missing fields, uncertain prices, unsupported currency or a one-cent discrepancy still lead to review. The user can save a draft. Confirmation always goes through the ordinary currency and arithmetic checks.
 
 For automatic receipt, item and adjustment amounts, only an explicit `extracted` source (ignoring case and surrounding whitespace) indicates printed evidence. A present amount, including zero, needs review if the source is missing, unknown or disputed. Explicit field and item warnings take precedence over an extracted claim. Service and device apply this rule before use. Pasted JSON retains its separate handling of free-form source text.
@@ -87,6 +89,8 @@ Use integer minor units throughout. Keep the raw extraction, printed totals and 
 | Deposits, fees and other adjustments | Add each signed row once. For example, 399 minus a 50 coupon also listed as a discount row, plus 25 deposit and 5 fee, gives 379. |
 
 An explicit treatment can stand without a source label. When supplied, only an `extracted` label is accepted from an import after trimming and case normalization. An unknown label, a claimed user decision or any conflicting uncertainty marker requires a local choice. Keep the raw provider response unchanged. Resolving the amount alone never settles an unknown treatment for nonzero tax.
+
+On both automatic input paths, trim tax treatment paths, ignore case and accept an optional leading slash in both `fieldSources` and `uncertaintyFields`. A conflict overrides an extracted claim in either order. The review form resolves the resulting single `taxTreatment` field.
 
 **Compatibility and rollback.** The existing web audit snapshot and Android draft JSON retain these optional fields in the same transaction as the receipt. Both backup formats already include these snapshots. No SQLite table, migration or backup version change is needed. Already confirmed records without a treatment or tax row metadata keep their historical additive calculation and discount precedence on read and restore. No backfill runs. Editing uses current rules and confirmation requires resolving nonzero tax again. Cancelling leaves the stored record unchanged.
 

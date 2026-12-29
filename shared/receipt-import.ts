@@ -174,8 +174,28 @@ const provenanceValues = new Set<Provenance>([
   "not_applicable"
 ]);
 
-function isTaxTreatmentPath(path: string) {
+export function isTaxTreatmentPath(path: string) {
   return /^\/?taxTreatment$/i.test(path.trim());
+}
+
+export function printedSource(value: unknown) {
+  return typeof value === "string" && value.trim().toLowerCase() === "extracted" ? "extracted" : "uncertain";
+}
+
+// Apply only to incoming evidence. A later local choice is a user decision.
+export function resolveImportedTaxTreatment(
+  { taxTotalMinor, taxTreatment, fieldSources, uncertaintyFields }:
+    Pick<ReceiptDraft, "taxTotalMinor" | "taxTreatment" | "fieldSources" | "uncertaintyFields">
+) {
+  if (!taxTotalMinor) {
+    delete fieldSources.taxTreatment;
+    return "unknown";
+  }
+  if (!taxTreatment || taxTreatment === "unknown" || hasDisputedTaxTreatment({ fieldSources, uncertaintyFields })) {
+    fieldSources.taxTreatment = "uncertain";
+    return "unknown";
+  }
+  return taxTreatment;
 }
 
 export function normalizeImportedReceipt(extracted: ImportedReceipt): ReceiptDraft {
@@ -186,7 +206,7 @@ export function normalizeImportedReceipt(extracted: ImportedReceipt): ReceiptDra
     // provider label to printed evidence for a tax treatment.
     if (isTaxTreatmentPath(path)) {
       if (fieldSources.taxTreatment !== "uncertain") {
-        fieldSources.taxTreatment = source.trim().toLowerCase() === "extracted" ? "extracted" : "uncertain";
+        fieldSources.taxTreatment = printedSource(source);
       }
       continue;
     }
@@ -212,12 +232,9 @@ export function normalizeImportedReceipt(extracted: ImportedReceipt): ReceiptDra
     ? taxAdjustments.reduce((sum, adjustment) => sum + adjustment.amountMinor, 0)
     : null;
   const taxTotalMinor = extracted.taxTotalMinor ?? derivedTaxTotal;
-  const taxTreatment = !taxTotalMinor || hasDisputedTaxTreatment({ fieldSources, uncertaintyFields })
-    ? "unknown" : extracted.taxTreatment;
-  if (taxTreatment === "unknown") {
-    if (taxTotalMinor) fieldSources.taxTreatment = "uncertain";
-    else delete fieldSources.taxTreatment;
-  }
+  const taxTreatment = resolveImportedTaxTreatment({
+    taxTotalMinor, taxTreatment: extracted.taxTreatment, fieldSources, uncertaintyFields
+  });
   const adjustments = extracted.adjustments.flatMap((adjustment) => {
     const normalizedType = adjustment.type.toLowerCase();
     if (normalizedType === "tax") return [];

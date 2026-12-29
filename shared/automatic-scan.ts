@@ -1,7 +1,10 @@
 import { z, ZodError } from "zod";
 import { isCurrencyPath, isKnownCurrency } from "./currency.js";
 import { itemAmounts, normalizeAmountPath, receiptAmounts, reviewWarnings } from "./receipt-edit.js";
-import { importedReceiptSchema, normalizeImportedReceipt, type ImportedReceipt } from "./receipt-import.js";
+import {
+  importedReceiptSchema, isTaxTreatmentPath, normalizeImportedReceipt, printedSource,
+  resolveImportedTaxTreatment, type ImportedReceipt
+} from "./receipt-import.js";
 import { createEmptyDraft, extractionResponseSchema, receiptDraftSchema, type ExtractionResponse, type ReceiptDraft, type ScanFailure } from "./receipt.js";
 import { parseScanJson } from "./scan-json.js";
 
@@ -21,14 +24,21 @@ export const scanFailureMessages: Record<ScanFailure, string> = {
   timeout: "Die Auswertung hat zu lange gedauert."
 };
 
-function hasEvidence(draft: ReceiptDraft): boolean {
+function uniqueIds(rows: { id: string }[]): boolean {
+  return new Set(rows.map((row) => row.id.toLowerCase())).size === rows.length;
+}
+
+function isReviewable(draft: ReceiptDraft): boolean {
+  // Editing and storage both rely on stable IDs within each collection.
+  if (!uniqueIds(draft.items) || !uniqueIds(draft.adjustments)) return false;
   return draft.totalMinor !== null || draft.items.some((item) =>
     item.rawName?.trim() || item.normalizedName.trim() || item.lineTotalMinor !== null);
 }
 
 // Resolve aliases before the clipboard normalizer can turn free-form evidence
 // into "extracted". Only explicit, unanimous printed evidence is trusted.
-function amountPath(path: string): string | undefined {
+function automaticEvidencePath(path: string): string | undefined {
+  if (isTaxTreatmentPath(path)) return "taxTreatment";
   const normalized = path.trim().replace(/^\//, "");
   const total = receiptAmounts.find((key) => key.toLowerCase() === normalized.toLowerCase());
   if (total) return total;
@@ -44,10 +54,10 @@ function amountPath(path: string): string | undefined {
 const automaticSources = z.record(z.string(), z.unknown()).transform((sources) => {
   const result: Record<string, unknown> = Object.create(null);
   for (const [path, source] of Object.entries(sources)) {
-    const key = amountPath(path);
+    const key = automaticEvidencePath(path);
     if (!key) result[path] = source;
     else if (result[key] !== "uncertain") {
-      result[key] = typeof source === "string" && source.trim().toLowerCase() === "extracted" ? "extracted" : "uncertain";
+      result[key] = printedSource(source);
     }
   }
   return result;
@@ -60,7 +70,7 @@ const serviceResponse = extractionResponseSchema.extend({
   draft: receiptDraftSchema.extend({ fieldSources: automaticSources.pipe(receiptDraftSchema.shape.fieldSources) })
 });
 
-function checkAmountSources(receipt: ImportedReceipt | ReceiptDraft) {
+function checkFieldSources(receipt: ImportedReceipt | ReceiptDraft) {
   const sources = receipt.fieldSources;
   function check(path: string, value: number | null) {
     if (value !== null && sources[path] !== "extracted") sources[path] = "uncertain";
@@ -76,7 +86,7 @@ function checkAmountSources(receipt: ImportedReceipt | ReceiptDraft) {
   });
   receipt.adjustments.forEach((row, index) => check(`adjustments[${index}].amountMinor`, row.amountMinor));
   receipt.uncertaintyFields = receipt.uncertaintyFields.map((path) => {
-    const key = amountPath(path);
+    const key = automaticEvidencePath(path);
     if (key) sources[key] = "uncertain";
     return key ?? path;
   });
@@ -103,7 +113,8 @@ function remapTaxSources(receipt: ImportedReceipt) {
 // Both boundaries call this on a fresh, schema-checked draft. Keep item IDs
 // intact, but never import a user's decisions from an automatic result.
 function initializeReview(draft: ReceiptDraft) {
-  checkAmountSources(draft);
+  checkFieldSources(draft);
+  draft.taxTreatment = resolveImportedTaxTreatment(draft);
   delete draft.taxConfirmation;
   delete draft.discountConfirmation;
   for (const [path, source] of Object.entries(draft.fieldSources)) {
@@ -134,7 +145,7 @@ export function classifyScan(input: ScanInput): ScanOutcome {
   const rawResult = decoded.value;
   const parsed = modelReceipt.safeParse(rawResult);
   if (!parsed.success) return { kind: "invalid", retryCandidate: true };
-  checkAmountSources(parsed.data);
+  checkFieldSources(parsed.data);
   remapTaxSources(parsed.data);
   // Free-form evidence is allowed on paste. An automatic source cannot
   // turn a guess or a claimed user decision into a recognized currency.
@@ -145,7 +156,7 @@ export function classifyScan(input: ScanInput): ScanOutcome {
   }
   try {
     const draft = normalizeImportedReceipt(parsed.data);
-    if (!hasEvidence(draft)) return { kind: "invalid", retryCandidate: true };
+    if (!isReviewable(draft)) return { kind: "invalid", retryCandidate: true };
     initializeReview(draft);
     return { kind: "review", draft, rawResult, retryCandidate: false };
   } catch (error) {
@@ -160,7 +171,7 @@ export function readScanResponse(value: unknown): ExtractionResponse {
   if (!result.success) throw new Error("Die Antwort des Dienstes ist ungültig.");
   const { draft, extraction } = result.data;
   if (extraction.status !== "completed") return { ...result.data, draft: createEmptyDraft() };
-  if (extraction.failure || !hasEvidence(draft)) throw new Error("Das Scanergebnis ist ungültig.");
+  if (extraction.failure || !isReviewable(draft)) throw new Error("Das Scanergebnis ist ungültig.");
   initializeReview(draft);
   return result.data;
 }

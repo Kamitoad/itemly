@@ -5,7 +5,7 @@ import { applyCurrencyPreference, confirmCurrency, needsCurrencyReview } from ".
 import { calculateReceipt, createEmptyDraft, createUuid } from "../shared/receipt.js";
 import { parsePastedReceiptJson } from "../shared/receipt-import.js";
 import { confirmedReceiptError } from "../shared/receipt-validation.js";
-import { replaceReceiptItems, reviewWarnings, updateReceiptItem } from "../shared/receipt-edit.js";
+import { replaceReceiptItems, reviewWarnings, setTaxTreatment, updateReceiptItem } from "../shared/receipt-edit.js";
 import { openDatabase } from "../server/database.js";
 import { getReceipt, saveReceipt, storePendingExtraction } from "../server/repository.js";
 
@@ -18,6 +18,31 @@ const extractor = new OpenAICompatibleExtractor("fixture", "test", "https://prov
 const extract = () => extractor.extract(Buffer.from("test"), "image/png");
 
 describe("automatic scans (V1–V2)", () => {
+  it.each([
+    [" REFUSED ", "refused"],
+    ["\tUnReAdAbLe\n", "unreadable"]
+  ])("honors %j in both the provider message and model output", async (status, kind) => {
+    for (const body of ["{", "{}", JSON.stringify(receipt)]) {
+      const request = vi.fn(async () => Response.json({ choices: [{ message: { status, content: body } }] }));
+      vi.stubGlobal("fetch", request);
+      const failure = { kind, retryCandidate: false };
+      expect(content({ ...receipt, status })).toEqual(failure);
+      await expect(extract()).rejects.toMatchObject({ failure });
+      expect(request).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("keeps a provider refusal ahead of unreadable input and ignores status-like receipt text", async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { refusal: "private", status: " UNREADABLE " } }] }))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { status: "ok",
+        content: JSON.stringify({ ...receipt, merchantName: "REFUSED" }) } }] }));
+    vi.stubGlobal("fetch", request);
+    await expect(extract()).rejects.toMatchObject({ failure: { kind: "refused", retryCandidate: false } });
+    await expect(extract()).resolves.toMatchObject({ draft: { merchantName: "REFUSED" } });
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it.each([{}, { weather: "sunny" }, { merchantName: "Shop" }, { items: [{ rawName: "  " }] },
     { ...receipt, totalMinor: "399" }, { ...receipt, items: [null] }, [], null,
     { totalMinor: 0, adjustments: [1, 2].map(() => ({ type: "tax", amountMinor: Number.MAX_SAFE_INTEGER })) }
@@ -78,6 +103,90 @@ describe("automatic scans (V1–V2)", () => {
 describe("review and device checks (V3–V4)", () => {
   const envelope = { attachment: null, extraction: { id: createUuid(), model: null, provider: "fake",
     status: "completed", disclosure: "", duplicateReceiptId: null } };
+
+  const taxed = { ...receipt, taxTotalMinor: 19, taxTreatment: "included" };
+  it.each([
+    { fieldSources: { taxTreatment: "extracted", "/TaxTreatment": "uncertain" } },
+    { fieldSources: { " /TAXTREATMENT ": "user_entered", taxTreatment: "extracted" } },
+    { fieldSources: { " TaxTreatment ": "estimated" } },
+    { uncertaintyFields: [" /TaxTreatment "] }
+  ])("requires a local tax choice for %j on both boundaries", (evidence) => {
+    const raw = { ...taxed, ...evidence };
+    const result = content(raw);
+    const clean = content(taxed);
+    if (result.kind !== "review" || clean.kind !== "review") throw Error("Expected review");
+    const direct = { ...clean.draft, ...evidence };
+    const original = structuredClone(direct);
+    for (const draft of [result.draft, readScanResponse({ ...envelope, draft: result.draft }).draft,
+      readScanResponse({ ...envelope, draft: direct }).draft]) {
+      expect(draft).toMatchObject({ taxTreatment: "unknown", totalMinor: 399, taxTotalMinor: 19 });
+      expect(calculateReceipt(draft).calculatedTotalMinor).toBeNull();
+      expect(confirmedReceiptError("confirmed", draft)).toContain("Steuer");
+      expect(confirmedReceiptError("draft", draft)).toBeNull();
+      const corrected = setTaxTreatment(draft, "included");
+      expect(confirmedReceiptError("confirmed", corrected)).toBeNull();
+      expect(corrected.uncertaintyFields).toEqual([]);
+      expect(Object.keys(corrected.fieldSources).filter((key) => /taxTreatment/i.test(key))).toEqual(["taxTreatment"]);
+    }
+    expect(direct).toEqual(original);
+    expect(result.rawResult).toEqual(raw);
+  });
+
+  it("accepts matching printed tax claims without changing a balanced receipt", () => {
+    const fieldSources = { " /TAXTREATMENT ": " EXTRACTED ", taxTreatment: "extracted" };
+    const result = content({ ...taxed, fieldSources });
+    if (result.kind !== "review") throw Error(result.kind);
+    const direct = readScanResponse({ ...envelope, draft: { ...result.draft, fieldSources } });
+    for (const draft of [result.draft, direct.draft]) {
+      expect(draft.taxTreatment).toBe("included");
+      expect(confirmedReceiptError("confirmed", draft)).toBeNull();
+    }
+  });
+
+  it("retains a disputed treatment through draft save and reopen until a local choice", () => {
+    const result = content(taxed);
+    if (result.kind !== "review") throw Error(result.kind);
+    const { draft } = readScanResponse({ ...envelope, draft: { ...result.draft, uncertaintyFields: [" /TaxTreatment "] } });
+    const db = openDatabase(":memory:");
+    try {
+      const input = { draft, attachment: null, extractionId: null, clientMutationId: createUuid() };
+      expect(() => saveReceipt(db, { ...input, status: "confirmed" })).toThrow(/Steuer/);
+      const id = saveReceipt(db, { ...input, status: "draft" });
+      const reopened = getReceipt(db, id)!;
+      expect(reopened.draft.taxTreatment).toBe("unknown");
+      expect(confirmedReceiptError("confirmed", reopened.draft)).toContain("Steuer");
+      expect(confirmedReceiptError("confirmed", setTaxTreatment(reopened.draft, "included"))).toBeNull();
+    } finally {
+      db.close();
+    }
+  });
+
+  it.each(["items", "adjustments"] as const)("rejects duplicate %s IDs before review, preserving distinct rows", (group) => {
+    const id = "abcdefab-1234-4123-8123-abcdefabcdef";
+    const result = content({ ...receipt, items: [{ ...item, id }, { ...item, id, lineTotalMinor: 0 }],
+      adjustments: [{ type: "fee", amountMinor: 0, id }, { type: "fee", amountMinor: 0, id }] });
+    if (result.kind !== "review") throw Error(result.kind);
+    const draft = result.draft;
+    const rows = draft[group];
+    expect(rows[0].id).not.toBe(rows[1].id);
+    for (const second of [id, id.toUpperCase()]) {
+      const duplicate = { ...draft, [group]: [{ ...rows[0], id }, { ...rows[1], id: second }] };
+      expect(() => readScanResponse({ ...envelope, draft: duplicate })).toThrow(/ungültig/);
+    }
+    const valid = readScanResponse({ ...envelope, draft }).draft;
+    expect(valid).toEqual(draft);
+    const changed = updateReceiptItem(valid, { ...valid.items[1], rawName: "Edited" });
+    expect(changed.items.map((row) => row.rawName)).toEqual(["PRINTED", "Edited"]);
+    const db = openDatabase(":memory:");
+    try {
+      const saved = saveReceipt(db, { draft: changed, attachment: null, extractionId: null,
+        clientMutationId: createUuid(), status: "confirmed" });
+      const reopened = getReceipt(db, saved)!;
+      expect(reopened.draft[group].map((row) => row.id)).toEqual(rows.map((row) => row.id));
+    } finally {
+      db.close();
+    }
+  });
 
   it.each(["estimated", "guessed", "USER_ENTERED", "user_entered", "derived", "not_applicable",
     "future-source-39", "", null, undefined])("requires review for untrusted amount source %j", (source) => {

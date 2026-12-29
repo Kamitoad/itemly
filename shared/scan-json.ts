@@ -2,6 +2,12 @@ type ScanJson =
   | { kind: "json"; value: unknown }
   | { kind: "invalid" | "malformed" | "refused" | "unreadable" };
 
+// Only callers that have identified a status field may interpret it as a stop.
+export function scanStopStatus(value: unknown) {
+  const status = typeof value === "string" ? value.trim().toLowerCase() : undefined;
+  return status === "refused" || status === "unreadable" ? status : undefined;
+}
+
 function skipWhitespace(text: string, index: number): number {
   while (index < text.length && /[ \t\r\n]/.test(text[index])) index++;
   return index;
@@ -42,7 +48,7 @@ export function parseScanJson(text: string, layer: "model" | "envelope"): ScanJs
         continue;
       }
       if (begin === statusValue) {
-        const status = token.trim().toLowerCase();
+        const status = scanStopStatus(token);
         if (status === "refused") return { kind: "refused" };
         if (status === "unreadable") unreadable = true;
       } else {
