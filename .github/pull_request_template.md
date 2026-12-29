@@ -21,6 +21,11 @@ results, and a test or manual check in the relevant ID rows. Mark gaps Unverifie
 | Type checks and tests | `pnpm check` | Unverified | |
 | Production build | `pnpm build` | Unverified | |
 
+## New findings (if any)
+
+<!-- Follow WORKFLOW.md#triage-new-findings. Use one line per finding.
+Finding | Recommended action (fix here or link/propose a separate issue) | Priority | Merge impact (blocked, clear or pending investigation) | Brief reason -->
+
 ## Assumptions, gaps and follow-up
 
 <!-- State what is unverified, what remains blocked and who owns the next step. -->
