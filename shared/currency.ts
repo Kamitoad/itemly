@@ -17,8 +17,9 @@ export const supportedCurrencies = [
 
 export function normalizeCurrency(value: unknown): string {
   if (typeof value !== "string") return UNKNOWN_CURRENCY;
-  const code = value.trim().toUpperCase();
-  return /^[A-Z]{3}$/.test(code) ? code : UNKNOWN_CURRENCY;
+  // Unicode case conversion can turn unrelated input such as "ßP" into "SSP".
+  const code = value.trim();
+  return /^[A-Za-z]{3}$/.test(code) ? code.toUpperCase() : UNKNOWN_CURRENCY;
 }
 
 export function isKnownCurrency(value: unknown): value is string {

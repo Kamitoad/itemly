@@ -19,7 +19,7 @@ const envelope = z.object({
       status: z.unknown().optional(),
       content: z.unknown().optional()
     }).nullish()
-  })).nonempty()
+  })).length(1)
 });
 
 function providerInput(body: string): ScanInput {

@@ -47,6 +47,7 @@ Atomic SQLite save + optional original image
 | Input, in precedence order | Outcome | Retry candidate |
 | --- | --- | --- |
 | Timeout, transport error, unsuccessful HTTP status, provider error or broken envelope | `timeout`, `transport` or `provider` | No |
+| Provider response with zero or multiple choices, in any order | `provider` | No |
 | Refusal, content filter or explicit unreadable signal, even alongside broken content | `refused` or `unreadable` | No |
 | Explicit top-level model `status` of `unreadable` or `refused`, even alongside duplicate keys or a truncated remainder | Stop with that reason | No |
 | Repeated member name in the same model object at any depth | `invalid` | Yes |
@@ -118,7 +119,7 @@ The manually dispatched `android-signed-apk.yml` uses a persistent, privately ba
 
 ## Currency review
 
-The shared list in `shared/currency.ts` pins supported two-decimal codes so service and device agree independently of their locale data. Retain unsupported three-letter codes such as `ZZZ` as evidence. Require a supported selection before confirmation and never convert amounts. A version 1 Android backup retains its original currency checks for existing confirmed snapshots. Edits use the current list. No storage or backup version changes are needed.
+The shared list in `shared/currency.ts` pins supported two-decimal codes so service and device agree independently of their locale data. Trim the input and require exactly three ASCII letters before uppercasing. Keep malformed input in the raw evidence and mark the draft currency as unknown. Retain unsupported three-letter codes such as `ZZZ` as evidence. Require a supported selection before confirmation and never convert amounts. A version 1 Android backup retains its original currency checks for existing confirmed snapshots. Edits use the current list. No storage or backup version changes are needed.
 
 Missing, null, or malformed currency values do not block JSON import. Normalization uses the `XXX` no-currency code in incomplete drafts, keeping the existing string-based SQLite and JSON schemas unchanged. The original extraction payload remains untouched, and amounts are never converted or rewritten.
 

@@ -18,6 +18,23 @@ const extractor = new OpenAICompatibleExtractor("fixture", "test", "https://prov
 const extract = () => extractor.extract(Buffer.from("test"), "image/png");
 
 describe("automatic scans (V1–V2)", () => {
+  it.each(["{", JSON.stringify(receipt)])("rejects multiple choices regardless of order with %s", async (body) => {
+    const first = { message: { content: body } };
+    for (const other of [
+      { message: { refusal: "private" } },
+      { message: { status: "unreadable" } },
+      { finish_reason: "content_filter" },
+      { message: { content: JSON.stringify(receipt) } }
+    ]) {
+      for (const choices of [[first, other], [other, first]]) {
+        const request = vi.fn(async () => Response.json({ choices }));
+        vi.stubGlobal("fetch", request);
+        await expect(extract()).rejects.toMatchObject({ failure: { kind: "provider", retryCandidate: false } });
+        expect(request).toHaveBeenCalledOnce();
+      }
+    }
+  });
+
   it.each([
     [" REFUSED ", "refused"],
     ["\tUnReAdAbLe\n", "unreadable"]
@@ -75,7 +92,7 @@ describe("automatic scans (V1–V2)", () => {
     ["unreadable", { choices: [{ message: { content: '{"status":"unreadable","totalMinor":10}' } }] }],
     ["provider", { error: "private", choices: [{ message: { content: "{" } }] }],
     ["provider", { choices: [{ finish_reason: "error", message: { content: "{" } }] }],
-    ["provider", {}], ["provider", { choices: [{ message: {} }] }],
+    ["provider", {}], ["provider", { choices: [] }], ["provider", { choices: [{ message: {} }] }],
     ["malformed", { choices: [{ message: { content: "private" } }] }],
     ["invalid", { choices: [{ message: { content: "{}" } }] }]
   ] as const)("classifies %s with exactly one fake request", async (kind, payload) => {
@@ -290,6 +307,26 @@ describe("review and device checks (V3–V4)", () => {
     expect(warnings.size).toBe(102);
     expect(warnings.has("items[0].lineTotalMinor")).toBe(true);
     expect(warnings.has("totalMinor")).toBe(true);
+  });
+
+  it("accepts a trimmed mixed-case ASCII currency without changing the raw evidence", () => {
+    const input = { ...receipt, currency: " eUr " };
+    expect(content(input)).toMatchObject({ kind: "review", draft: { currency: "EUR" }, rawResult: input });
+    expect(parsePastedReceiptJson(JSON.stringify(input))).toMatchObject({ draft: { currency: "EUR" }, rawResult: input });
+  });
+
+  it.each(["ßP", "uſd", "ınr"])("checks ASCII before uppercasing %s on both import paths", (currency) => {
+    const input = { ...receipt, currency };
+    const result = content(input);
+    if (result.kind !== "review") throw Error(result.kind);
+    for (const imported of [result, parsePastedReceiptJson(JSON.stringify(input))]) {
+      expect(imported.rawResult).toEqual(input);
+      expect(imported.draft.currency).toBe("XXX");
+      const suggested = applyCurrencyPreference(imported.draft, "EUR");
+      expect(confirmedReceiptError("draft", suggested)).toBeNull();
+      expect(confirmedReceiptError("confirmed", suggested)).toContain("Währung");
+      expect(confirmedReceiptError("confirmed", confirmCurrency(suggested, "EUR"))).toBeNull();
+    }
   });
 
   it.each([undefined, "ZZZ", "XXX", "JPY", "KWD", "EURx"])("withholds confirmation for %j", (currency) => {
