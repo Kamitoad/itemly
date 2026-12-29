@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 
 export type MoneyInputState = { text: string; editing: boolean };
 
@@ -28,7 +28,11 @@ export function finishMoneyInput(state: MoneyInputState): MoneyInputState {
   return { text: parsed === undefined ? state.text : formatMoneyInput(parsed), editing: false };
 }
 
-export function useMoneyInput(value: number | null, onChange: (value: number | null) => void) {
+export type MoneyChange = (value: number | null, preview: boolean) => void;
+
+export function useMoneyInput(value: number | null, onChange: MoneyChange, uncertain = false) {
+  // Keep totals live, but a parseable prefix must not resolve a warning.
+  const pending = useRef(false);
   const [state, setState] = useState<MoneyInputState>(() => ({ text: formatMoneyInput(value), editing: false }));
   useEffect(() => setState((current) => syncMoneyInput(current, value)), [value]);
   const invalid = parseMoneyInput(state.text) === undefined;
@@ -44,12 +48,18 @@ export function useMoneyInput(value: number | null, onChange: (value: number | n
         input?.setCustomValidity(invalid ? "Bitte einen gültigen Betrag mit höchstens zwei Nachkommastellen eingeben." : "");
       },
       onFocus: () => setState((current) => ({ ...current, editing: true })),
-      onBlur: () => setState((current) => finishMoneyInput(current)),
+      onBlur: () => {
+        const amount = parseMoneyInput(state.text);
+        if (pending.current && amount != null) onChange(amount, false);
+        pending.current = false;
+        setState((current) => finishMoneyInput(current));
+      },
       onChange: (event: ChangeEvent<HTMLInputElement>) => {
         const text = event.target.value;
         setState({ text, editing: true });
         // Never keep a previous valid price hidden behind invalid visible text.
-        onChange(parseMoneyInput(text) ?? null);
+        pending.current = uncertain;
+        onChange(parseMoneyInput(text) ?? null, uncertain);
       }
     }
   };

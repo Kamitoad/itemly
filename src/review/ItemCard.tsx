@@ -1,4 +1,5 @@
 import { formatMoney, type ReceiptItem } from "../../shared/receipt.js";
+import type { PriceEdit } from "../../shared/receipt-edit.js";
 import { AlertIcon, CheckIcon, ChevronIcon } from "../components/icons.js";
 import { DecimalField, Field, MoneyField } from "./fields.js";
 
@@ -9,10 +10,12 @@ export default function ItemCard({ item, index, currency, warnings, expanded, on
   warnings: ReadonlySet<string>;
   expanded: boolean;
   onToggle: () => void;
-  onChange: (item: ReceiptItem) => void;
+  onChange: (item: ReceiptItem, edit?: PriceEdit) => void;
   onRemove: () => void;
 }) {
   const set = <K extends keyof ReceiptItem>(key: K, value: ReceiptItem[K]) => onChange({ ...item, [key]: value, source: "user_entered" });
+  const price = (key: PriceEdit["key"]) => (value: number | null, preview: boolean) =>
+    onChange({ ...item, [key]: value, source: "user_entered" }, { key, preview });
   const unitPriceUncertain = warnings.has(`items[${index}].unitPriceMinor`);
   const lineTotalUncertain = warnings.has(`items[${index}].lineTotalMinor`);
   const discountUncertain = warnings.has(`items[${index}].discountMinor`);
@@ -47,8 +50,8 @@ export default function ItemCard({ item, index, currency, warnings, expanded, on
             <Field label="Mengeneinheit" value={item.quantityUnit} placeholder="z. B. Stück" onChange={(value) => set("quantityUnit", value)} />
             <DecimalField label="Packungsgröße" value={item.packageSize} uncertain={item.uncertainties.includes("packageSize")} onChange={(value) => set("packageSize", value)} />
             <Field label="Packungseinheit" value={item.packageUnit} placeholder="z. B. g" onChange={(value) => set("packageUnit", value)} />
-            <MoneyField label="Stückpreis" value={item.unitPriceMinor} uncertain={unitPriceUncertain} currency={currency} onChange={(value) => set("unitPriceMinor", value)} />
-            <MoneyField label="Positionssumme" value={item.lineTotalMinor} uncertain={lineTotalUncertain} currency={currency} onChange={(value) => set("lineTotalMinor", value)} />
+            <MoneyField label="Stückpreis" value={item.unitPriceMinor} uncertain={unitPriceUncertain} currency={currency} onChange={price("unitPriceMinor")} />
+            <MoneyField label="Positionssumme" value={item.lineTotalMinor} uncertain={lineTotalUncertain} currency={currency} onChange={price("lineTotalMinor")} />
             <Field label="Kategorie" value={item.category} placeholder="Optional" onChange={(value) => set("category", value)} />
             <Field label="SKU / Produktcode" value={item.sku} placeholder="Optional" onChange={(value) => set("sku", value)} />
             <Field label="Notiz" value={item.notes} placeholder="Optional" onChange={(value) => set("notes", value)} wide />

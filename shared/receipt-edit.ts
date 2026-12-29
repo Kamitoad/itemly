@@ -53,10 +53,10 @@ function resolvePaths(draft: ReceiptDraft, paths: string[]) {
   draft.uncertaintyFields = draft.uncertaintyFields.filter((path) => !paths.includes(path));
 }
 
-export function editReceiptField<K extends keyof ReceiptDraft>(draft: ReceiptDraft, key: K, value: ReceiptDraft[K]): ReceiptDraft {
+export function editReceiptField<K extends keyof ReceiptDraft>(draft: ReceiptDraft, key: K, value: ReceiptDraft[K], preview = false): ReceiptDraft {
   const next = { ...draft, [key]: value, fieldSources: { ...draft.fieldSources } };
   if (receiptAmounts.some((name) => key === name)) {
-    if (value === null && reviewWarnings(draft).has(key)) return next;
+    if (preview || (value === null && reviewWarnings(draft).has(key))) return next;
     resolvePaths(next, [key, "/" + key]);
   }
   next.fieldSources[key] = "user_entered";
@@ -73,15 +73,20 @@ export function flagDecimalField(paths: string[], fieldSources: ReceiptDraft["fi
   }
 }
 
-export function updateReceiptItem(draft: ReceiptDraft, item: ReceiptItem): ReceiptDraft {
+export type PriceEdit = { key: "unitPriceMinor" | "lineTotalMinor"; preview: boolean };
+
+export function updateReceiptItem(draft: ReceiptDraft, item: ReceiptItem, edit?: PriceEdit): ReceiptDraft {
   const index = draft.items.findIndex((current) => current.id === item.id);
   if (index < 0) return draft;
   const items = [...draft.items];
   const previous = draft.items[index];
-  const changedPrices = itemAmounts.filter((key) => item[key] !== null && item[key] !== previous[key]);
+  const changedPrices = itemAmounts.filter((key) =>
+    item[key] !== null && (edit?.key === key ? !edit.preview : item[key] !== previous[key]));
   const next = { ...draft, items, fieldSources: { ...draft.fieldSources } };
   for (const key of changedPrices) {
-    resolvePaths(next, itemFieldPaths(index, key));
+    const paths = itemFieldPaths(index, key);
+    resolvePaths(next, paths);
+    if (!paths.some((path) => Object.hasOwn(next.fieldSources, path))) next.fieldSources[paths[0]] = "user_entered";
     item = { ...item, uncertainties: item.uncertainties.filter((name) => name !== key) };
   }
   items[index] = item;

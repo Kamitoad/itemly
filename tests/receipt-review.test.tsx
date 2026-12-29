@@ -100,8 +100,11 @@ describe("rendered receipt review", () => {
     await user.clear(total);
     expect(screen.getByText("3 unsichere Felder")).toBeTruthy();
     await user.type(total, "4,00");
+    expect(screen.getByText("3 unsichere Felder")).toBeTruthy();
+    await user.tab();
     expect(screen.getByText("2 unsichere Felder")).toBeTruthy();
     await replace(user, money("Positionssumme"), "4,00");
+    await user.tab();
     expect(screen.getByText("1 unsicheres Feld")).toBeTruthy();
     expect(screen.queryByText(/Unsichere Erkennung/)).toBeNull();
     await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
@@ -492,6 +495,73 @@ describe("rendered receipt review", () => {
     expect(screen.getByRole("button", { name: "Einkauf speichern" }).hasAttribute("disabled")).toBe(false);
   });
 
+  it("keeps an invalid unit price visible through item navigation and commits only the final correction", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", totalMinor: 399, items: [
+        { rawName: "TEE", unitPriceMinor: 149, lineTotalMinor: 149, uncertainties: ["unitPriceMinor"] },
+        { rawName: "MILCH", lineTotalMinor: 250 }
+      ],
+      fieldSources: { "/items/0/unitPriceMinor": "uncertain" }, uncertaintyFields: ["items.0.unitPriceMinor"]
+    }));
+    const original = structuredClone(draft);
+    const { user, extractionId } = await openImportedReview(draft);
+    const price = money("Stückpreis");
+    await replace(user, price, "1,499");
+    for (const name of ["Weiter", "Als Entwurf", /MILCH/, /TEE/, "Fertig", /＋ Artikel/, "Artikel entfernen"]) {
+      await user.click(screen.getByRole("button", { name }));
+      expect(money("Stückpreis")).toBe(price);
+      expect(price.value).toBe("1,499");
+      expect(price.validity.customError).toBe(true);
+    }
+    expect(price.getAttribute("aria-describedby")).toBeTruthy();
+    expect(screen.getByText("1 unsicheres Feld")).toBeTruthy();
+    expect(api.saveReceipt).not.toHaveBeenCalled();
+    await replace(user, price, "1,39");
+    await user.click(screen.getByRole("button", { name: /MILCH/ }));
+    expect(screen.queryByText("1 unsicheres Feld")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    await user.click(screen.getByRole("button", { name: "Einkauf speichern" }));
+    const saved = vi.mocked(api.saveReceipt).mock.calls[0][0];
+    expect(saved).toMatchObject({ extractionId, status: "confirmed", draft: { totalMinor: 399,
+      items: [{ unitPriceMinor: 139, lineTotalMinor: 149, source: "user_entered", uncertainties: [] }, original.items[1]],
+      uncertaintyFields: [], fieldSources: { "/items/0/unitPriceMinor": "user_entered" }
+    } });
+    expect(saved.draft.items[1]).toEqual(original.items[1]);
+    expect(draft).toEqual(original);
+  });
+
+  it("keeps the warning when a partial correction is deliberately cleared", async () => {
+    const draft = exampleDraft();
+    draft.fieldSources["items[0].unitPriceMinor"] = "uncertain";
+    const { user } = await openImportedReview(draft);
+    const price = money("Stückpreis");
+    await replace(user, price, "1,2");
+    expect(price.getAttribute("aria-describedby")).toBeTruthy();
+    await user.clear(price);
+    await user.click(screen.getByRole("button", { name: "Fertig" }));
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(vi.mocked(api.saveReceipt).mock.calls[0][0]).toMatchObject({ status: "draft", draft: {
+      items: [{ unitPriceMinor: null, lineTotalMinor: 129 }], fieldSources: { "items[0].unitPriceMinor": "uncertain" }
+    } });
+  });
+
+  it("blocks an invalid pasted line price on an existing receipt and allows explicit cancellation", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const receipt = stored(exampleDraft());
+    const user = await openDetail(receipt);
+    await user.click(screen.getByRole("button", { name: "Beleg bearbeiten" }));
+    const line = money("Positionssumme");
+    await user.clear(line);
+    await user.paste("1,299");
+    await user.click(screen.getByRole("button", { name: "Fertig" }));
+    expect(money("Positionssumme").value).toBe("1,299");
+    await user.click(screen.getByRole("button", { name: "Bearbeitung abbrechen" }));
+    await user.click(screen.getByRole("button", { name: "Beleg bearbeiten" }));
+    expect(money("Positionssumme").value).toBe("1,29");
+    expect(api.updateReceipt).not.toHaveBeenCalled();
+    expect(api.saveReceipt).not.toHaveBeenCalled();
+  });
+
   it("updates calculated totals without overwriting the printed amount or extraction link", async () => {
     const { user, extractionId } = await openImportedReview();
     await replace(user, money("Positionssumme"), "1,32");
@@ -550,6 +620,7 @@ describe("rendered receipt review", () => {
     expect(money("Positionssumme").value).toBe("1,32");
     expect(money("Gedruckter Gesamtbetrag").value).toBe("1,29");
     expect(original.items[0].lineTotalMinor).toBe(129);
+    expect(input.draft.fieldSources["items[0].lineTotalMinor"]).toBe("user_entered");
   });
 
   it("updates an existing receipt as a draft after acknowledging the warning without creating another receipt", async () => {
