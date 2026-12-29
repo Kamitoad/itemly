@@ -3,7 +3,7 @@ import { confirmedReceiptError, receiptValidationState } from "../../shared/rece
 import { CapacitorSQLite, SQLiteConnection, type SQLiteDBConnection } from "@capacitor-community/sqlite";
 import {
   attachmentTokenSchema,
-  calculateReceipt,
+  calculateStoredReceipt,
   createEmptyDraft,
   createUuid,
   receiptDraftSchema,
@@ -258,17 +258,18 @@ async function storedAttachment(value: string | null): Promise<Pick<StoredReceip
 
 async function mapReceipt(row: ReceiptRow): Promise<StoredReceipt> {
   const draft = receiptDraftSchema.parse(JSON.parse(row.draft_json));
+  const calculations = calculateStoredReceipt(draft, row.status);
   return {
     id: row.id,
     revision: row.revision,
     deletedAt: row.deleted_at,
     status: row.status,
-    validationState: receiptValidationState(draft),
+    validationState: receiptValidationState(draft, calculations),
     scannedAt: row.scanned_at,
     confirmedAt: row.confirmed_at,
     draft,
     ...await storedAttachment(row.attachment_json),
-    calculations: calculateReceipt(draft)
+    calculations
   };
 }
 
@@ -328,6 +329,7 @@ async function loadHistoryUnlocked(search: string, trash: boolean): Promise<{ re
   const entries = all.flatMap((row) => {
     if (Boolean(row.deleted_at) !== trash) return [];
     const draft = receiptDraftSchema.parse(JSON.parse(row.draft_json));
+    const calculations = calculateStoredReceipt(draft, row.status);
     if (term && ![draft.merchantName, ...draft.items.flatMap((item) => [item.normalizedName, item.category])]
       .some((value) => value?.toLocaleLowerCase().includes(term))) return [];
     return [{
@@ -338,9 +340,9 @@ async function loadHistoryUnlocked(search: string, trash: boolean): Promise<{ re
       scannedAt: row.scanned_at,
       totalMinor: draft.totalMinor,
       currency: draft.currency,
-      positionCount: calculateReceipt(draft).positionCount,
+      positionCount: calculations.positionCount,
       status: row.status,
-      validationState: receiptValidationState(draft)
+      validationState: receiptValidationState(draft, calculations)
     } satisfies HistoryEntry];
   });
   return { receipts: groupHistoryEntries(entries).flatMap((group) => group.entries) };

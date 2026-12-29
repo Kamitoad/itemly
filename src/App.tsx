@@ -18,6 +18,8 @@ import { Capacitor } from "@capacitor/core";
 import { groupHistoryEntries } from "./history";
 import { selectNativeImage } from "./native/image-picker";
 import { applyCurrencyPreference, isKnownCurrency, needsCurrencyReview } from "../shared/currency";
+import { scanFailureMessages } from "../shared/automatic-scan";
+import { reviewWarnings } from "../shared/receipt-edit";
 import { currencyToRemember, readLastCurrency, writeLastCurrency } from "./currency-preference";
 import {
   extractReceipt,
@@ -46,7 +48,8 @@ export default function App() {
   const [file, setFile] = useState<File | null>(null);
   const [selectingImage, setSelectingImage] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
-  const fileSelectionId = useRef(0);
+  // A result belongs only to the capture that started it, even if the same screen reopens.
+  const captureVersion = useRef(0);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [draft, setDraft] = useState<ReceiptDraft>(() => createEmptyDraft());
   const [attachment, setAttachment] = useState<AttachmentToken | null>(null);
@@ -89,6 +92,12 @@ export default function App() {
 
   function navigate(next: Screen) {
     setNotice(null);
+    navigateKeepingNotice(next);
+  }
+
+  function navigateKeepingNotice(next: Screen) {
+    captureVersion.current += 1;
+    setSelectingImage(false);
     setScreen(next);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -96,10 +105,8 @@ export default function App() {
   function resetCapture() {
     setEditingReceipt(null);
     setFocusedItemId(null);
-    fileSelectionId.current += 1;
     if (previewUrl?.startsWith("blob:")) URL.revokeObjectURL(previewUrl);
     setFile(null);
-    setSelectingImage(false);
     setImageError(null);
     setPreviewUrl(null);
     setDraft(createEmptyDraft());
@@ -116,13 +123,13 @@ export default function App() {
       setImageError("Bitte wähle eine Bilddatei aus.");
       return;
     }
-    const selectionId = ++fileSelectionId.current;
+    const selectionId = ++captureVersion.current;
     setSelectingImage(true);
     setImageError(null);
     try {
       const prepared = await prepareReceiptImage(selected);
       const nextPreview = prepared?.imageUrl ?? URL.createObjectURL(selected);
-      if (selectionId !== fileSelectionId.current) {
+      if (selectionId !== captureVersion.current) {
         URL.revokeObjectURL(nextPreview);
         return;
       }
@@ -130,33 +137,37 @@ export default function App() {
       setPreviewUrl(nextPreview);
       setNotice(null);
     } catch (error) {
-      if (selectionId !== fileSelectionId.current) return;
+      if (selectionId !== captureVersion.current) return;
       setFile(null);
       setPreviewUrl(null);
       setImageError(error instanceof Error ? error.message : "Das Bonbild konnte nicht gelesen werden. Der JSON-Import ist ohne Bild möglich.");
     } finally {
-      if (selectionId === fileSelectionId.current) setSelectingImage(false);
+      if (selectionId === captureVersion.current) setSelectingImage(false);
     }
   }
 
   async function pickNativeImage(source: "camera" | "gallery") {
+    const selectionId = ++captureVersion.current;
     setSelectingImage(true);
     setImageError(null);
     try {
       const selected = await selectNativeImage(source);
-      if (selected) await chooseFile(selected);
+      if (selectionId === captureVersion.current && selected) await chooseFile(selected);
     } catch (error) {
+      if (selectionId !== captureVersion.current) return;
       setImageError(error instanceof Error ? error.message : "Das Bonbild konnte nicht ausgewählt werden.");
     } finally {
-      setSelectingImage(false);
+      if (selectionId === captureVersion.current) setSelectingImage(false);
     }
   }
 
   async function analyze() {
     if (!file) return;
     navigate("extracting");
+    const version = captureVersion.current;
     try {
       const result = await extractReceipt(file);
+      if (version !== captureVersion.current) return;
       setDraft(applyCurrencyPreference(result.draft, lastCurrency));
       setAttachment(result.attachment);
       setExtractionId(result.extraction.id);
@@ -164,7 +175,8 @@ export default function App() {
       if (result.extraction.duplicateReceiptId) {
         setNotice({ tone: "warning", message: "Dieses Bonbild wurde bereits gespeichert. Du kannst die vorhandene Version im Verlauf öffnen." });
       } else if (result.extraction.status === "failed") {
-        setNotice({ tone: "warning", message: "Die automatische Auswertung ist fehlgeschlagen. Das Bild bleibt erhalten; bitte erfasse die Werte manuell." });
+        const reason = scanFailureMessages[result.extraction.failure ?? "provider"];
+        setNotice({ tone: "warning", message: `${reason} Das Bild bleibt erhalten. Bitte erfasse die Werte manuell.` });
       } else if (result.extraction.status === "manual") {
         setNotice({ tone: "warning", message: "Kein KI-Dienst ist eingerichtet. Das Bild ist bereit für die manuelle Erfassung." });
       } else {
@@ -172,13 +184,22 @@ export default function App() {
       }
       navigateKeepingNotice("review");
     } catch (error) {
+      if (version !== captureVersion.current) return;
       setNotice({ tone: "error", message: error instanceof Error ? error.message : "Die Analyse ist fehlgeschlagen." });
-      setScreen("capture");
+      navigateKeepingNotice("capture");
     }
   }
 
   async function importFromChatGpt(content: string) {
-    const result = await importChatGptReceipt(content, file);
+    const version = ++captureVersion.current;
+    let result;
+    try {
+      result = await importChatGptReceipt(content, file);
+    } catch (error) {
+      if (version !== captureVersion.current) return;
+      throw error;
+    }
+    if (version !== captureVersion.current) return;
     setDraft(applyCurrencyPreference(result.draft, lastCurrency));
     setAttachment(result.attachment);
     setExtractionId(result.extraction.id);
@@ -187,11 +208,6 @@ export default function App() {
       ? { tone: "warning", message: "Dieses Bonbild wurde bereits gespeichert. Prüfe den importierten Entwurf, bevor du fortfährst." }
       : { tone: "success", message: "ChatGPT-JSON wurde geprüft und übernommen. Bitte kontrolliere jetzt alle Angaben." });
     navigateKeepingNotice("review");
-  }
-
-  function navigateKeepingNotice(next: Screen) {
-    setScreen(next);
-    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function startManual() {
@@ -594,6 +610,13 @@ function SaveScreen({ draft, imageUrl, onBack, onSave, saving, editing }: {
     };
   }, [showSaveWarning]);
 
+  const reviewReason = [
+    calculations.taxAmountNeedsReview && "Bitte prüfe die abweichenden Steuerbeträge.",
+    calculations.taxNeedsReview && "Bitte kläre, ob die Steuer enthalten ist.",
+    calculations.discountNeedsReview && "Bitte prüfe den Bonrabatt."
+  ].filter(Boolean).join(" ");
+  const incomplete = !calculations.positionCount || calculations.missingPriceCount > 0;
+
   function requestSave() {
     if (calculations.isBalanced && !currencyNeedsReview) onSave("confirmed");
     else setShowSaveWarning(true);
@@ -608,9 +631,11 @@ function SaveScreen({ draft, imageUrl, onBack, onSave, saving, editing }: {
         {imageUrl ? <img src={imageUrl} alt="Originalbon" /> : <div className="final-placeholder"><ReceiptLargeIcon /></div>}
         <div className="final-merchant"><small>{draft.purchasedDate ?? "Datum unbekannt"}</small><h2>{draft.merchantName ?? "Händler unbekannt"}</h2><p>{calculations.positionCount} Positionen · {draft.paymentMethod ?? "Zahlung unbekannt"}</p></div>
         <div className="final-total"><span>Gesamtbetrag</span><strong>{formatMoney(draft.totalMinor, draft.currency)}</strong></div>
-        <StatusPill calculations={calculations} uncertaintyCount={draft.uncertaintyFields.length} currencyNeedsReview={currencyNeedsReview} compact />
+        <StatusPill calculations={calculations} uncertaintyCount={reviewWarnings(draft).size} currencyNeedsReview={currencyNeedsReview} compact />
       </div>
-      {!calculations.isBalanced && <div className="save-warning"><AlertIcon /><p><strong>Beträge prüfen</strong><span>Du kannst den Beleg trotzdem speichern. Bei einer Abweichung bleibt er als Entwurf gekennzeichnet; deine Werte werden nicht angepasst.</span></p></div>}
+      {reviewReason
+        ? <div className="save-warning"><AlertIcon /><p><strong>Bonabgleich offen</strong><span>{reviewReason} Du kannst den Bon als Entwurf speichern.</span></p></div>
+        : !calculations.isBalanced && <div className="save-warning"><AlertIcon /><p><strong>Beträge prüfen</strong><span>Du kannst den Beleg trotzdem als Entwurf speichern. Deine Werte werden nicht angepasst.</span></p></div>}
       {currencyNeedsReview && <div className="save-warning"><AlertIcon /><p><strong>Währung prüfen</strong><span>Bitte wähle oder bestätige die Währung in der Prüfansicht. Als Entwurf kannst du den Bon bereits speichern.</span></p></div>}
       <div className="save-facts"><span><DatabaseIcon /> SQLite-Datensatz</span><span><ImageIcon /> Originalbild</span><span><DownloadIcon /> Portable JSON-Exporte</span></div>
       <div className="save-buttons">
@@ -621,10 +646,13 @@ function SaveScreen({ draft, imageUrl, onBack, onSave, saving, editing }: {
       {showSaveWarning && <dialog ref={warningDialog} className="save-warning-dialog" aria-labelledby="save-warning-title" aria-describedby="save-warning-description" onCancel={(event) => { event.preventDefault(); setShowSaveWarning(false); }} onClose={() => setShowSaveWarning(false)}>
         <h2 id="save-warning-title">Beleg mit Prüfbedarf speichern?</h2>
         <p id="save-warning-description">Der Beleg wird als Entwurf gespeichert. Deine eingegebenen Preise und die gedruckten Werte bleiben erhalten. Du kannst ihn später weiter prüfen.</p>
+        {reviewReason && <p>{reviewReason}</p>}
         {!calculations.isBalanced && <dl className="save-warning-totals">
           <div><dt>Gedruckter Gesamtbetrag</dt><dd>{formatMoney(draft.totalMinor, draft.currency)}</dd></div>
           <div><dt>Aus deinen Angaben berechnet</dt><dd>{formatMoney(calculations.calculatedTotalMinor, draft.currency)}</dd></div>
-          <div><dt>{calculations.differenceMinor === null ? "Status" : "Differenz"}</dt><dd>{calculations.differenceMinor === null ? "Angaben unvollständig" : formatMoney(calculations.differenceMinor, draft.currency)}</dd></div>
+          {incomplete || calculations.differenceMinor === null
+            ? <div><dt>Status</dt><dd>{reviewReason ? "Bonabgleich offen" : "Angaben unvollständig"}</dd></div>
+            : <div><dt>Differenz</dt><dd>{formatMoney(calculations.differenceMinor, draft.currency)}</dd></div>}
         </dl>}
         {currencyNeedsReview && <p>Die Währung muss noch ausgewählt oder bestätigt werden.</p>}
         {editing && <p>Die Änderungen werden im bestehenden Beleg gespeichert. Sein Status wird auf „Entwurf“ gesetzt.</p>}
@@ -702,6 +730,9 @@ function HistoryScreen({ onOpen, onNew }: { onOpen: (id: string) => void; onNew:
 
 function DetailScreen({ receipt, onBack, onNew, onEdit, onDelete, onRestore, saving }: { receipt: StoredReceipt; onBack: () => void; onNew: () => void; onEdit: (itemId?: string | null) => void; onDelete: () => void; onRestore: () => void; saving: boolean }) {
   const { draft, calculations } = receipt;
+  const taxLabel = calculations.taxNeedsReview ? "unklar"
+    : draft.taxTreatment === "included" ? "enthalten"
+    : draft.taxTreatment === "additional" ? "zusätzlich" : "bisher zusätzlich";
   const [confirmDelete, setConfirmDelete] = useState(false);
   return (
     <section className="page detail-page">
@@ -714,7 +745,7 @@ function DetailScreen({ receipt, onBack, onNew, onEdit, onDelete, onRestore, sav
         <div><div className="eyebrow">Gespeicherter Einkauf</div><h1>{draft.merchantName ?? "Händler unbekannt"}</h1><p>{draft.purchasedDate ?? "Datum unbekannt"}{draft.purchasedTime ? ` · ${draft.purchasedTime}` : ""}</p></div>
         <div className="detail-amount"><span>Gesamt</span><strong>{formatMoney(draft.totalMinor, draft.currency)}</strong></div>
       </div>
-      <StatusPill calculations={calculations} uncertaintyCount={draft.uncertaintyFields.length} currencyNeedsReview={needsCurrencyReview(draft)} />
+      <StatusPill calculations={calculations} uncertaintyCount={reviewWarnings(draft).size} currencyNeedsReview={needsCurrencyReview(draft)} />
       <div className="detail-grid">
         {receipt.attachment && <ReceiptImage key={`${receipt.id}:${receipt.attachment.imageUrl}`} attachment={receipt.attachment} warning={receipt.attachmentWarning} />}
         <div className="detail-facts section-card">
@@ -732,7 +763,12 @@ function DetailScreen({ receipt, onBack, onNew, onEdit, onDelete, onRestore, sav
       <section className="detail-items"><div className="items-header"><div><h2>Artikel</h2><p>{calculations.positionCount} Positionen</p></div></div>
         <div className="saved-items">{draft.items.filter((item) => !item.excluded).map((item, index) => <div className="saved-item" key={item.id}><span>{String(index + 1).padStart(2, "0")}</span><p><strong>{item.normalizedName || item.rawName || "Unbenannter Artikel"}</strong><small>{item.quantity ? `${item.quantity} ${item.quantityUnit ?? ""}` : "Menge unbekannt"}{item.category ? ` · ${item.category}` : ""}</small>{!receipt.deletedAt && <button className="text-button item-edit-link" disabled={saving} onClick={() => onEdit(item.id)} aria-label={`Artikel ${item.normalizedName || item.rawName || index + 1} bearbeiten`}>Bearbeiten</button>}</p><b>{formatMoney(item.lineTotalMinor, draft.currency)}</b></div>)}</div>
       </section>
-      <section className="summary-card balanced detail-summary"><div className="summary-rows"><div><span>Positionen</span><strong>{formatMoney(calculations.itemsTotalMinor, draft.currency)}</strong></div><div><span>Steuern</span><strong>{formatMoney(draft.taxTotalMinor, draft.currency)}</strong></div><div className="emphasized"><span>Gesamt</span><strong>{formatMoney(draft.totalMinor, draft.currency)}</strong></div></div></section>
+      <section className="summary-card detail-summary"><div className="summary-rows">
+        <div><span>Positionen</span><strong>{formatMoney(calculations.itemsTotalMinor, draft.currency)}</strong></div>
+        <div><span>Steuern{draft.taxTotalMinor ? ` (${taxLabel})` : ""}</span>
+          <strong>{formatMoney(draft.taxTotalMinor, draft.currency)}</strong></div>
+        <div className="emphasized"><span>Gesamt</span><strong>{formatMoney(draft.totalMinor, draft.currency)}</strong></div>
+      </div></section>
       {draft.notes && <section className="section-card detail-notes"><h2>Weitere Informationen</h2><p>{draft.notes}</p></section>}
       {Capacitor.isNativePlatform() ? <p className="backup-link">Vollständige Handy-Sicherung unter „Zum Verlauf“ → „Daten &amp; Sicherung“.</p> : <div className="export-actions"><a className="button secondary" href={`/api/receipts/${receipt.id}/export.json`}><CodeIcon /> JSON exportieren</a><a className="button primary" href={`/api/receipts/${receipt.id}/export.bundle.json`}><DownloadIcon /> Daten + Bonbild</a></div>}
     </section>

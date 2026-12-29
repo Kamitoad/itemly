@@ -2,11 +2,89 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ManualExtractor, OpenAICompatibleExtractor } from "../server/extraction.js";
 import { parsePastedReceiptJson, ReceiptImportError } from "../shared/receipt-import.js";
 import { calculateReceipt } from "../shared/receipt.js";
+import { setTaxTreatment } from "../shared/receipt-edit.js";
+import { confirmedReceiptError } from "../shared/receipt-validation.js";
 import { needsCurrencyReview, UNKNOWN_CURRENCY } from "../shared/currency.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe("extraction adapters", () => {
+  it.each(["UNCERTAIN", "derived ", "estimated", "user_entered", ""])("requires review of tax provenance %j on both imports", async (source) => {
+    const content = JSON.stringify({
+      currency: "EUR", items: [{ lineTotalMinor: 399 }], totalMinor: 418, taxTotalMinor: 19,
+      taxTreatment: "additional", fieldSources: { taxTreatment: source }
+    });
+    const request = vi.fn(async () => Response.json({ choices: [{ message: { content } }] }));
+    vi.stubGlobal("fetch", request);
+    const extractor = new OpenAICompatibleExtractor("fixture", "test", "https://provider.invalid");
+    for (const { draft, rawResult } of [parsePastedReceiptJson(content), await extractor.extract(Buffer.from("test"), "image/png")]) {
+      expect(rawResult).toEqual(JSON.parse(content));
+      expect(draft.taxTreatment).toBe("unknown");
+      expect(confirmedReceiptError("confirmed", draft)).toContain("Steuer");
+      expect(confirmedReceiptError("draft", draft)).toBeNull();
+      expect(confirmedReceiptError("confirmed", setTaxTreatment(draft, "additional"))).toBeNull();
+    }
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it.each([0, 17])("blocks conflicting tax rows despite a matching printed total and tax of %i", async (taxTotalMinor) => {
+    const content = JSON.stringify({
+      currency: "EUR", items: [{ lineTotalMinor: 399 }], totalMinor: 399, taxTotalMinor, taxTreatment: "included",
+      adjustments: [{ type: "tax", amountMinor: 10 }, { type: "TAX", amountMinor: 9 }],
+      taxConfirmation: { receiptMinor: taxTotalMinor, adjustmentsMinor: 19 }
+    });
+    const request = vi.fn(async () => Response.json({ choices: [{ message: { content } }] }));
+    vi.stubGlobal("fetch", request);
+    const extractor = new OpenAICompatibleExtractor("fixture", "test", "https://provider.invalid");
+    for (const { draft, rawResult } of [parsePastedReceiptJson(content), await extractor.extract(Buffer.from("test"), "image/png")]) {
+      expect(rawResult).toEqual(JSON.parse(content));
+      expect(confirmedReceiptError("confirmed", draft)).toContain("Steuer");
+      expect(confirmedReceiptError("draft", draft)).toBeNull();
+      expect(draft).toMatchObject({ taxTotalMinor, taxRowsMinor: 19 });
+      expect(calculateReceipt(draft).calculatedTotalMinor).toBeNull();
+      expect(confirmedReceiptError("confirmed", { ...draft, taxTotalMinor: null })).toContain("Steuer");
+    }
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["included", 399, 399],
+    ["additional", 418, 418],
+    ["included", 418, 399],
+    ["unknown", 418, null],
+    ["ambiguous", 399, null],
+    [null, 399, null],
+    [undefined, 418, null]
+  ] as const)("preserves %s tax evidence with printed total %i on both imports", async (taxTreatment, totalMinor, expected) => {
+    const content = JSON.stringify({
+      currency: "EUR", taxTreatment, taxTotalMinor: 19, totalMinor,
+      items: [{ rawName: "A", lineTotalMinor: 149 }, { rawName: "B", lineTotalMinor: 250 }]
+    });
+    const request = vi.fn(async () => Response.json({ choices: [{ message: { content } }] }));
+    vi.stubGlobal("fetch", request);
+    const extractor = new OpenAICompatibleExtractor("fixture", "test", "https://provider.invalid");
+    for (const { draft, rawResult } of [parsePastedReceiptJson(content), await extractor.extract(Buffer.from("test"), "image/png")]) {
+      expect(rawResult).toEqual(JSON.parse(content));
+      expect(draft).toMatchObject({ taxTotalMinor: 19, totalMinor, taxTreatment: expected === null ? "unknown" : taxTreatment });
+      expect(calculateReceipt(draft)).toMatchObject({ calculatedTotalMinor: expected, isBalanced: expected === totalMinor });
+    }
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it("does not trust a treatment marked uncertain or infer one from tax rows", () => {
+    for (const extra of [{ taxTreatment: "included", uncertaintyFields: ["/taxTreatment"] },
+      { taxTreatment: "additional", fieldSources: { " /TaxTreatment ": "estimated", taxTreatment: "extracted" } },
+      { taxTreatment: "additional", uncertaintyFields: [" taxTreatment "] },
+      { taxTreatment: "additional", fieldSources: { taxTreatment: "derived" } }, {}]) {
+      const { draft } = parsePastedReceiptJson(JSON.stringify({
+        currency: "EUR", items: [{ lineTotalMinor: 100 }], totalMinor: 119,
+        adjustments: [{ type: "tax", amountMinor: 19 }], ...extra
+      }));
+      expect(draft).toMatchObject({ taxTotalMinor: 19, taxTreatment: "unknown" });
+      expect(calculateReceipt(draft).isBalanced).toBe(false);
+    }
+  });
+
   it("keeps the application usable without an API key", async () => {
     const result = await new ManualExtractor().extract();
     expect(result.status).toBe("manual");
@@ -96,6 +174,7 @@ describe("pasted ChatGPT receipt JSON", () => {
       merchantName: "Walmart",
       currency: "CAD",
       taxTotalMinor: 129,
+      taxTreatment: "additional",
       totalMinor: 1806,
       items: [
         { rawName: "ITEM A", normalizedName: "Item A", quantity: "1", lineTotalMinor: 1677, uncertainties: [] }

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { UNKNOWN_CURRENCY } from "./currency.js";
+import { isKnownCurrency, UNKNOWN_CURRENCY } from "./currency.js";
 
 export const provenanceSchema = z.enum([
   "extracted",
@@ -12,6 +12,15 @@ export const provenanceSchema = z.enum([
 
 const nullableText = z.string().trim().max(500).nullable();
 const nullableMoney = z.number().int().safe().nullable();
+export const exactDecimalPattern = /^\d+(?:\.\d{1,6})?$/;
+const nullableDecimal = z.string().regex(exactDecimalPattern).nullable();
+
+// Validate the whole string. Stripping signs or units can invent a different quantity.
+export function normalizeDecimal(value: string | null): string | null {
+  if (value === null) return null;
+  const normalized = value.trim().replace(",", ".");
+  return exactDecimalPattern.test(normalized) ? normalized : null;
+}
 
 export const receiptItemSchema = z.object({
   id: z.string().uuid(),
@@ -22,9 +31,9 @@ export const receiptItemSchema = z.object({
   brand: nullableText,
   sku: nullableText,
   plu: nullableText,
-  quantity: z.string().regex(/^\d+(?:\.\d{1,6})?$/).nullable(),
+  quantity: nullableDecimal,
   quantityUnit: nullableText,
-  packageSize: z.string().regex(/^\d+(?:\.\d{1,6})?$/).nullable(),
+  packageSize: nullableDecimal,
   packageUnit: nullableText,
   unitPriceMinor: nullableMoney,
   lineTotalMinor: nullableMoney,
@@ -35,6 +44,8 @@ export const receiptItemSchema = z.object({
   notes: nullableText,
   verified: z.boolean(),
   uncertainties: z.array(z.string().max(100)).max(20),
+  // Remember resolved warnings when the user saves and later clears a correction.
+  reviewOnClear: z.array(z.enum(["quantity", "packageSize"])).max(2).optional(),
   source: provenanceSchema,
   excluded: z.boolean()
 });
@@ -45,6 +56,12 @@ export const adjustmentSchema = z.object({
   label: z.string().trim().min(1).max(120),
   amountMinor: z.number().int().safe(),
   sourceLine: nullableText
+});
+
+export const taxTreatmentSchema = z.enum(["included", "additional", "unknown"]);
+const amountConfirmation = z.object({
+  receiptMinor: z.number().int().safe(),
+  adjustmentsMinor: z.number().int().safe()
 });
 
 export const receiptDraftSchema = z.object({
@@ -63,7 +80,12 @@ export const receiptDraftSchema = z.object({
   displayedLast4: z.string().regex(/^\d{4}$/).nullable(),
   subtotalMinor: nullableMoney,
   receiptDiscountMinor: nullableMoney,
+  discountConfirmation: amountConfirmation.optional(),
   taxTotalMinor: nullableMoney,
+  taxRowsMinor: z.number().int().safe().optional(),
+  taxConfirmation: amountConfirmation.optional(),
+  // Absent only on older drafts. Never default it when parsing a stored receipt.
+  taxTreatment: taxTreatmentSchema.optional(),
   totalMinor: nullableMoney,
   notes: z.string().max(5000),
   items: z.array(receiptItemSchema).max(500),
@@ -80,6 +102,9 @@ export const attachmentTokenSchema = z.object({
   imageUrl: z.string()
 });
 
+export const scanFailureSchema = z.enum(["malformed", "invalid", "refused", "unreadable", "provider", "transport", "timeout"]);
+export type ScanFailure = z.infer<typeof scanFailureSchema>;
+
 export const extractionResponseSchema = z.object({
   draft: receiptDraftSchema,
   attachment: attachmentTokenSchema.nullable(),
@@ -88,6 +113,7 @@ export const extractionResponseSchema = z.object({
     provider: z.string(),
     model: z.string().nullable(),
     status: z.enum(["completed", "manual", "failed"]),
+    failure: scanFailureSchema.optional(),
     disclosure: z.string(),
     duplicateReceiptId: z.string().uuid().nullable()
   })
@@ -125,7 +151,11 @@ export interface ReceiptCalculations {
   itemCount: number | null;
   itemsTotalMinor: number;
   adjustmentsTotalMinor: number;
-  calculatedTotalMinor: number;
+  calculatedTotalMinor: number | null;
+  taxNeedsReview: boolean;
+  taxAmountNeedsReview: boolean;
+  discountNeedsReview: boolean;
+  discountRowsMinor: number | null;
   differenceMinor: number | null;
   isBalanced: boolean;
   missingPriceCount: number;
@@ -151,17 +181,53 @@ export function createUuid(cryptoApi: CryptoLike | undefined = globalThis.crypto
   return `${hex.slice(0, 4).join("")}-${hex.slice(4, 6).join("")}-${hex.slice(6, 8).join("")}-${hex.slice(8, 10).join("")}-${hex.slice(10).join("")}`;
 }
 
+export function hasDisputedTaxTreatment({ uncertaintyFields, fieldSources }: Pick<ReceiptDraft, "uncertaintyFields" | "fieldSources">) {
+  return ["taxTreatment", "/taxTreatment"].some((path) => {
+    const source = fieldSources[path];
+    return uncertaintyFields.includes(path) || (source !== undefined && source !== "extracted" && source !== "user_entered");
+  });
+}
+
 export function calculateReceipt(draft: ReceiptDraft): ReceiptCalculations {
+  return reconcile(draft, false);
+}
+
+// Only an already confirmed snapshot can use the old additive rule. Editing
+// and both write guards always call calculateReceipt, even for legacy records.
+export function calculateStoredReceipt(draft: ReceiptDraft, status: SaveReceiptRequest["status"]): ReceiptCalculations {
+  return reconcile(draft, status === "confirmed" && draft.taxTreatment === undefined && draft.taxRowsMinor === undefined);
+}
+
+function reconcile(draft: ReceiptDraft, legacy: boolean): ReceiptCalculations {
   const included = draft.items.filter((item) => !item.excluded);
   const knownLines = included.filter((item) => item.lineTotalMinor !== null);
   const itemsTotalMinor = knownLines.reduce((sum, item) => sum + (item.lineTotalMinor ?? 0), 0);
-  const separateAdjustments = draft.adjustments.reduce((sum, adjustment) => {
-    if (adjustment.type === "receipt_discount" && draft.receiptDiscountMinor !== null) return sum;
-    return sum + (adjustment.type === "receipt_discount" ? -Math.abs(adjustment.amountMinor) : adjustment.amountMinor);
-  }, 0);
-  const adjustmentsTotalMinor = separateAdjustments - Math.abs(draft.receiptDiscountMinor ?? 0);
-  const calculatedTotalMinor = itemsTotalMinor + adjustmentsTotalMinor + (draft.taxTotalMinor ?? 0);
-  const differenceMinor = draft.totalMinor === null ? null : draft.totalMinor - calculatedTotalMinor;
+  // Printed line totals are already net of item discounts. A receipt discount
+  // and its breakdown are two representations of one deduction.
+  let discountRowsMinor: number | null = null;
+  let otherMinor = 0;
+  for (const row of draft.adjustments) {
+    if (row.type === "receipt_discount") discountRowsMinor = (discountRowsMinor ?? 0) + Math.abs(row.amountMinor);
+    else otherMinor += row.amountMinor;
+  }
+  const discount = Math.abs(draft.receiptDiscountMinor ?? discountRowsMinor ?? 0);
+  const confirmed = draft.discountConfirmation;
+  const discountNeedsReview = !legacy && draft.receiptDiscountMinor !== null && discountRowsMinor !== null
+    && discount !== discountRowsMinor
+    && !(confirmed?.receiptMinor === draft.receiptDiscountMinor && confirmed.adjustmentsMinor === discountRowsMinor);
+  const adjustmentsTotalMinor = otherMinor - discount;
+  const tax = draft.taxTotalMinor ?? 0;
+  // A blanked field must not erase conflicting tax rows. An explicit choice
+  // applies only while both amounts still match what the user reviewed.
+  const taxAmountNeedsReview = draft.taxRowsMinor !== undefined && tax !== draft.taxRowsMinor
+    && !(draft.taxConfirmation?.receiptMinor === draft.taxTotalMinor
+      && draft.taxConfirmation.adjustmentsMinor === draft.taxRowsMinor);
+  const taxNeedsReview = !legacy && tax !== 0
+    && (!draft.taxTreatment || draft.taxTreatment === "unknown" || hasDisputedTaxTreatment(draft));
+  const calculatedTotalMinor = taxAmountNeedsReview || taxNeedsReview || discountNeedsReview
+    ? null
+    : itemsTotalMinor + adjustmentsTotalMinor + (draft.taxTreatment === "included" ? 0 : tax);
+  const differenceMinor = draft.totalMinor === null || calculatedTotalMinor === null ? null : draft.totalMinor - calculatedTotalMinor;
   const quantities = included.map((item) => item.quantity).filter((value): value is string => value !== null);
   const itemCount = quantities.length === included.length
     ? quantities.reduce((sum, quantity) => sum + Number(quantity), 0)
@@ -172,6 +238,10 @@ export function calculateReceipt(draft: ReceiptDraft): ReceiptCalculations {
     itemCount,
     itemsTotalMinor,
     adjustmentsTotalMinor,
+    taxAmountNeedsReview,
+    taxNeedsReview,
+    discountNeedsReview,
+    discountRowsMinor,
     calculatedTotalMinor,
     differenceMinor,
     isBalanced: differenceMinor === 0 && included.length > 0 && knownLines.length === included.length && draft.totalMinor !== null,
@@ -197,6 +267,7 @@ export function createEmptyDraft(currency = UNKNOWN_CURRENCY): ReceiptDraft {
     subtotalMinor: null,
     receiptDiscountMinor: null,
     taxTotalMinor: null,
+    taxTreatment: "unknown",
     totalMinor: null,
     notes: "",
     items: [],
@@ -236,7 +307,10 @@ export function createEmptyItem(lineNumber: number): ReceiptItem {
 
 export function formatMoney(minor: number | null, currency: string, locale = "de-DE"): string {
   if (minor === null) return "Unbekannt";
-  if (currency === UNKNOWN_CURRENCY) return new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(minor / 100);
+  if (!isKnownCurrency(currency)) {
+    const amount = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(minor / 100);
+    return currency === UNKNOWN_CURRENCY ? amount : `${amount} ${currency}`;
+  }
   return new Intl.NumberFormat(locale, { style: "currency", currency }).format(minor / 100);
 }
 

@@ -40,15 +40,62 @@ Visible review and arithmetic reconciliation
 Atomic SQLite save + optional original image
 ```
 
+### Automatic scan outcomes (#53)
+
+`shared/automatic-scan.ts` classifies **one** attempt without making a request. The existing web adapter maps the provider envelope to that contract. The client checks the response schema and applies the same evidence and review rules before displaying a completed scan. Android capture remains manual. Pasted JSON retains its own parser, optional fences and clipboard repairs.
+
+| Input, in precedence order | Outcome | Retry candidate |
+| --- | --- | --- |
+| Timeout, transport error, unsuccessful HTTP status, provider error or broken envelope | `timeout`, `transport` or `provider` | No |
+| Provider response with zero or multiple choices, in any order | `provider` | No |
+| Refusal, content filter or explicit unreadable signal, even alongside broken content | `refused` or `unreadable` | No |
+| Explicit top-level model `status` of `unreadable` or `refused`, even alongside duplicate keys or a truncated remainder | Stop with that reason | No |
+| Repeated member name in the same model object at any depth | `invalid` | Yes |
+| Invalid JSON in model content, including Markdown fences | `malformed` | Yes |
+| Schema violation or insufficient evidence, including `{}`, a merchant alone or unrelated fields | `invalid` | Yes |
+| Printed total or at least one item with a nonblank raw or normalized name or a line total, including zero | `review` | No |
+
+Check names in the original JSON before parsing can discard a previous value. Compare decoded keys within each object, so escaped spellings match and sibling items can reuse field names. Within model content only a root status can signal a stop. Refusal takes precedence over unreadable input. An ambiguous provider envelope is a provider failure. The client also rejects repeated keys in the serialized service response. Neither envelope can trigger a retry. The clipboard parser remains separate.
+
+Provider message and root model status values use the same case-insensitive comparison after trimming whitespace. A provider stop ends the attempt before inspecting model content. The service assigns fresh IDs to items and adjustments. The client preserves those IDs and rejects repeated UUIDs within either collection before editing, including case variants.
+
+Only a successful model result exposes a draft with extracted values. Keep raw evidence separate. Clear supplied verification, exclusions and amount confirmations. Missing fields, uncertain prices, unsupported currency or a one-cent discrepancy still lead to review. The user can save a draft. Confirmation always goes through the ordinary currency and arithmetic checks.
+
+For automatic receipt, item and adjustment amounts, only an explicit `extracted` source (ignoring case and surrounding whitespace) indicates printed evidence. A present amount, including zero, needs review if the source is missing, unknown or disputed. Explicit field and item warnings take precedence over an extracted claim. Service and device apply this rule before use. Pasted JSON retains its separate handling of free-form source text.
+
+The review form marks the affected amount and the summary counts it once, even when multiple paths refer to the same price. Tax row warnings follow the tax total when rows are combined. A balanced purchase can still have uncertain amounts. Correcting an editable value clears its warning without changing the original extraction or the save policy.
+
+A failure keeps the photo for manual entry and stores only a fixed failure code in the error list. Never interpret receipt text as a control signal. Eligibility grants no permission to send a photo. [#16](https://github.com/Kamitoad/itemly/issues/16) permits at most one further attempt after prior disclosure, authorization and budget checks. No retry runs here.
+
 ## Domain rules
 
 - Store money as integer minor units.
 - Keep quantities and package sizes as exact decimal strings.
 - Never replace printed totals with calculated values.
-- A confirmed purchase must have complete prices, balanced arithmetic, and a known currency with no unresolved currency warning.
+- A confirmed purchase must have complete prices, balanced arithmetic, a known and undisputed currency, and resolved tax and receipt discounts.
 - Drafts may be incomplete or unbalanced.
 - Verification checkboxes record human review only.
 - Always treat raw receipt, OCR, and AI output as untrusted data.
+
+### Reconcile printed amounts (#52)
+
+Use integer minor units throughout. Keep the raw extraction, printed totals and adjustments. Never infer tax treatment from the currency, country or the result that would balance the receipt.
+
+| Evidence | Calculation and review |
+| --- | --- |
+| `lineTotalMinor` | Use the printed line after item discounts. `discountMinor` and item tax details are evidence only. Exclude only explicitly excluded lines. Verification flags never affect amounts. |
+| `taxTotalMinor` | Keep the printed amount, including zero. Retain the sum of legacy tax rows as `taxRowsMinor` and use it when the total is absent. Never add those rows again as adjustments. If the amounts differ, require review even when the printed purchase total matches. Use the row sum, correct the amount or explicitly confirm the displayed amount. Bind `taxConfirmation` to both amounts. |
+| `taxTreatment` | With items of 149 and 250 and tax of 19, `included` gives 399 and `additional` gives 418. A nonzero tax with missing, unsupported, derived or disputed treatment needs review. Show `unknown`, leave the calculated total and difference unset and allow a draft. No choice is required for absent or zero tax. |
+| Receipt discounts | Deduct the magnitude of `receiptDiscountMinor` once, or sum the magnitudes of `receipt_discount` rows when the total is absent. A conflicting total requires a correction, clearing the field to use the rows, or explicit confirmation of the displayed total. Bind `discountConfirmation` to both amounts. Imports cannot supply this decision. |
+| Deposits, fees and other adjustments | Add each signed row once. For example, 399 minus a 50 coupon also listed as a discount row, plus 25 deposit and 5 fee, gives 379. |
+
+An explicit treatment can stand without a source label. When supplied, only an `extracted` label is accepted from an import after trimming and case normalization. An unknown label, a claimed user decision or any conflicting uncertainty marker requires a local choice. Keep the raw provider response unchanged. Resolving the amount alone never settles an unknown treatment for nonzero tax.
+
+On both automatic input paths, trim tax treatment paths, ignore case and accept an optional leading slash in both `fieldSources` and `uncertaintyFields`. A conflict overrides an extracted claim in either order. The review form resolves the resulting single `taxTreatment` field.
+
+**Compatibility and rollback.** The existing web audit snapshot and Android draft JSON retain these optional fields in the same transaction as the receipt. Both backup formats already include these snapshots. No SQLite table, migration or backup version change is needed. Already confirmed records without a treatment or tax row metadata keep their historical additive calculation and discount precedence on read and restore. No backfill runs. Editing uses current rules and confirmation requires resolving nonzero tax again. Cancelling leaves the stored record unchanged.
+
+Before downgrading, keep a verified backup from the current version and stop writes. Older builds assume additive tax and can misread included tax or reject a new Android backup. Use a pre-change backup in an isolated empty target for the old build, retain later data separately and use the current reader for it. Never overwrite the only copy.
 
 ## Persistence
 
@@ -71,6 +118,8 @@ This is not a partial-backup mode: Android full exports still read and validate 
 The manually dispatched `android-signed-apk.yml` uses a persistent, privately backed-up signing key from repository secrets, retains `com.kamitoad.itemly.preview`, and generates increasing time-based version codes. It fails without credentials rather than signing a replacement identity. Automated PR validation uses a disposable key to exercise the signing configuration, but does not distribute APKs or access real signing credentials. Historical temporary-key APKs are not interchangeable with durable updates. See [Android setup and acceptance](ANDROID.md).
 
 ## Currency review
+
+The shared list in `shared/currency.ts` pins supported two-decimal codes so service and device agree independently of their locale data. Trim the input and require exactly three ASCII letters before uppercasing. Keep malformed input in the raw evidence and mark the draft currency as unknown. Retain unsupported three-letter codes such as `ZZZ` as evidence. Require a supported selection before confirmation and never convert amounts. A version 1 Android backup retains its original currency checks for existing confirmed snapshots. Edits use the current list. No storage or backup version changes are needed.
 
 Missing, null, or malformed currency values do not block JSON import. Normalization uses the `XXX` no-currency code in incomplete drafts, keeping the existing string-based SQLite and JSON schemas unchanged. The original extraction payload remains untouched, and amounts are never converted or rewritten.
 

@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { DatabaseSync } from "node:sqlite";
 import { calculateReceipt, createEmptyDraft, createEmptyItem, createUuid } from "../shared/receipt.js";
 import { applyCurrencyPreference, confirmCurrency } from "../shared/currency.js";
+import { setTaxTreatment, updateReceiptItem } from "../shared/receipt-edit.js";
 import { parseNativeBackup } from "../shared/native-backup.js";
-import { receiptValidationCases, validationDraft } from "./receipt-validation-cases.js";
+import { receiptValidationCases, taxBackupCases, taxFixture, validationDraft } from "./receipt-validation-cases.js";
 
 type TestRow = {
   id: string;
@@ -129,6 +130,51 @@ describe("phone-local receipt adapter", () => {
     state.images.clear();
   }
 
+  it.each(taxBackupCases)("restores $treatment tax and evidence from an Android backup", async ({ treatment, total, status }) => {
+    const json = taxFixture(treatment, total);
+    const { draft, extraction } = await nativeApi.importChatGptReceipt(json, null);
+    if (treatment === "legacy") {
+      delete draft.fieldSources.taxTreatment;
+      draft.taxTreatment = "additional";
+    }
+    const { id } = await nativeApi.saveReceipt({ clientMutationId: createUuid(), draft, status, attachment: null, extractionId: extraction.id });
+    if (treatment === "legacy") {
+      state.db!.prepare("UPDATE receipts SET draft_json = json_remove(draft_json, '$.taxTreatment') WHERE id = ?").run(id);
+      delete draft.taxTreatment;
+    }
+    const before = (await nativeApi.loadReceipt(id)).receipt;
+    const backup = await nativeApi.createNativeBackup({ lastCurrency: "EUR", theme: null });
+    clearDatabase();
+    if (treatment === "additional") {
+      const ambiguous = structuredClone(backup);
+      ambiguous.receipts[0].draft_json = JSON.stringify({ ...draft, taxTreatment: "unknown" });
+      await expect(nativeApi.restoreNativeBackup(ambiguous)).rejects.toThrow("ausgeglichen");
+      expect((await nativeApi.loadHistory()).receipts).toHaveLength(0);
+    }
+    await nativeApi.restoreNativeBackup(await parseNativeBackup(JSON.stringify(backup)));
+    const restored = (await nativeApi.loadReceipt(id)).receipt;
+    expect(restored).toEqual(before);
+    expect(restored.draft).toEqual(draft);
+    expect(JSON.parse(state.records[0].extraction_json!).rawResult).toEqual(JSON.parse(json));
+    expect(restored.calculations).toMatchObject({ calculatedTotalMinor: status === "draft" ? null : total, isBalanced: status === "confirmed" });
+    expect((await nativeApi.loadHistory()).receipts[0].validationState).toBe(status === "draft" ? "incomplete" : "balanced");
+    if (treatment === "conflict") {
+      const update = { clientMutationId: createUuid(), expectedRevision: 1, status: "confirmed" as const, draft: restored.draft };
+      await expect(nativeApi.updateReceipt(id, update)).rejects.toThrow("Steuer");
+      const taxConfirmation = { receiptMinor: 19, adjustmentsMinor: 17 };
+      await nativeApi.updateReceipt(id, { ...update, draft: { ...restored.draft, taxConfirmation } });
+      expect((await nativeApi.loadReceipt(id)).receipt).toMatchObject({ revision: 2, status: "confirmed",
+        draft: { taxConfirmation, taxRowsMinor: 17 }, calculations: { isBalanced: true, calculatedTotalMinor: 399 } });
+    }
+    if (treatment === "legacy" || treatment === "unknown") {
+      const update = { clientMutationId: createUuid(), expectedRevision: 1, status: "confirmed" as const, draft: restored.draft };
+      await expect(nativeApi.updateReceipt(id, update)).rejects.toThrow("Steuer");
+      expect((await nativeApi.loadReceipt(id)).receipt).toEqual(before);
+      await nativeApi.updateReceipt(id, { ...update, draft: setTaxTreatment(restored.draft, "additional") });
+      expect((await nativeApi.loadReceipt(id)).receipt).toMatchObject({ revision: 2, status: "confirmed", draft: { taxTreatment: "additional", taxTotalMinor: 19 } });
+    }
+  });
+
   it.each(["missing", "permission", "blob", "empty"] as const)("keeps active and trashed receipt data accessible with %s image bytes", async (failure) => {
     const backup = await createBackupFixture();
     const imageRow = backup.receipts.find((row) => row.attachment_json)!;
@@ -216,6 +262,18 @@ describe("phone-local receipt adapter", () => {
     expect(state.images.size).toBe(1);
   });
 
+  it("restores formerly accepted currency codes without authorizing new confirmations", async () => {
+    const backup = await createBackupFixture();
+    const row = backup.receipts.find((entry) => entry.status === "confirmed")!;
+    row.draft_json = JSON.stringify({ ...JSON.parse(row.draft_json), currency: "ZZZ" });
+    clearDatabase();
+    await nativeApi.restoreNativeBackup(backup);
+    const { receipt } = await nativeApi.loadReceipt(row.id);
+    expect(receipt).toMatchObject({ status: "confirmed", draft: { currency: "ZZZ" } });
+    await expect(nativeApi.saveReceipt({ clientMutationId: createUuid(), status: "confirmed",
+      draft: receipt.draft, attachment: null, extractionId: null })).rejects.toThrow("Währung");
+  });
+
   it("validates backup images, identities, relations, schema version and confirmed arithmetic before writing", async () => {
     const backup = await createBackupFixture();
     clearDatabase();
@@ -298,6 +356,37 @@ describe("phone-local receipt adapter", () => {
     expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
     expect((await nativeApi.loadReceipt(saved.id)).receipt).toMatchObject({ revision: 2, draft: { notes: "first" } });
   });
+  it("keeps exact decimals and original ambiguous input through local draft, correction and reopen", async () => {
+    const input = {
+      currency: "EUR", totalMinor: 398, items: [
+        { rawName: "TEA RAW", quantity: "2 x 0.5", packageSize: "-1", unitPriceMinor: 149, lineTotalMinor: 298 },
+        { rawName: "COFFEE RAW", quantity: "1.000001", packageSize: "1,5", lineTotalMinor: 100 }
+      ]
+    };
+    const { draft, extraction } = await nativeApi.importChatGptReceipt(JSON.stringify(input), null);
+    const { id } = await nativeApi.saveReceipt({ clientMutationId: createUuid(), status: "draft", draft, attachment: null, extractionId: extraction.id });
+    const original = (await nativeApi.loadReceipt(id)).receipt.draft;
+    expect(original.items[0]).toMatchObject({ quantity: null, packageSize: null, source: "uncertain", uncertainties: ["quantity", "packageSize"] });
+    expect(original.items[1]).toMatchObject({ quantity: "1.000001", packageSize: "1.5", uncertainties: [] });
+    const evidence = state.records[0].extraction_json!;
+    expect(JSON.parse(evidence).rawResult).toEqual(input);
+
+    const corrected = updateReceiptItem(original, { ...original.items[0], quantity: "2", packageSize: "0.5", source: "user_entered" });
+    await nativeApi.updateReceipt(id, { clientMutationId: createUuid(), expectedRevision: 1, status: "confirmed", draft: corrected });
+    const { receipt } = await nativeApi.loadReceipt(id);
+    expect(receipt.draft).toEqual(corrected);
+    expect(receipt.draft.items[0]).toMatchObject({ rawName: "TEA RAW", unitPriceMinor: 149, lineTotalMinor: 298, uncertainties: [] });
+    expect(receipt.draft.totalMinor).toBe(398);
+    expect(receipt.draft.uncertaintyFields).toEqual([]);
+    const cleared = updateReceiptItem(receipt.draft, { ...receipt.draft.items[0], quantity: null });
+    await nativeApi.updateReceipt(id, { clientMutationId: createUuid(), expectedRevision: 2, status: "confirmed", draft: cleared });
+    const restored = (await nativeApi.loadReceipt(id)).receipt.draft;
+    expect(restored.items[0]).toMatchObject({ quantity: null, packageSize: "0.5", uncertainties: ["quantity"] });
+    expect(restored.uncertaintyFields).toEqual(["items[0].quantity"]);
+    expect(restored.fieldSources["items[0].quantity"]).toBe("uncertain");
+    expect(state.records[0].extraction_json).toBe(evidence);
+  });
+
   it("updates item CRUD without duplicating the receipt and rejects stale edits", async () => {
     const imported = await nativeApi.importChatGptReceipt('{"currency":"CAD","totalMinor":100,"items":[{"rawName":"ORIGINAL","lineTotalMinor":100}]}', null);
     const saved = await nativeApi.saveReceipt({ clientMutationId: createUuid(), status: "confirmed", draft: imported.draft, attachment: null, extractionId: imported.extraction.id });

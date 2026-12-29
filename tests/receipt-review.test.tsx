@@ -1,33 +1,16 @@
 // @vitest-environment jsdom
 import { StrictMode } from "react";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "../src/App.js";
 import * as api from "../src/api.js";
-import { calculateReceipt, createEmptyDraft, createEmptyItem, createUuid, type ReceiptDraft } from "../shared/receipt.js";
+import { parsePastedReceiptJson } from "../shared/receipt-import.js";
+import { calculateReceipt, calculateStoredReceipt, createEmptyDraft, createEmptyItem, createUuid, type ReceiptDraft } from "../shared/receipt.js";
 import type { StoredReceipt } from "../src/api.js";
 import { receiptValidationState } from "../shared/receipt-validation.js";
 
-// jsdom has no native dialog lifecycle. Simulate only opening/closing and the
-// initial focus; real modal focus trapping, Escape and touch need browser checks.
-const dialogDescriptors = ["showModal", "close"].map((name) => [name, Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, name)] as const);
-beforeAll(() => {
-  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function (this: HTMLDialogElement) {
-    this.open = true;
-    this.querySelector<HTMLElement>("[autofocus]")?.focus();
-  } });
-  Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function (this: HTMLDialogElement) {
-    this.open = false;
-    this.dispatchEvent(new Event("close"));
-  } });
-});
-afterAll(() => {
-  for (const [name, descriptor] of dialogDescriptors) {
-    if (descriptor) Object.defineProperty(HTMLDialogElement.prototype, name, descriptor);
-    else Reflect.deleteProperty(HTMLDialogElement.prototype, name);
-  }
-});
+import "./dialog.js";
 
 // Only persistence/platform boundaries are mocked. App navigation, parent state,
 // review controls, money inputs, and the save-screen guard are real React UI.
@@ -91,7 +74,44 @@ async function replace(user: User, input: HTMLInputElement, text: string) {
   await user.type(input, text);
 }
 
+async function checkDraftWarning(user: User, reason: RegExp) {
+  expect(screen.getByRole("button", { name: "Als Entwurf speichern" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Einkauf speichern" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText(reason)).toBeTruthy();
+  expect(dialog.getByRole("button", { name: "Trotzdem als Entwurf speichern" })).toBeTruthy();
+  expect(api.saveReceipt).not.toHaveBeenCalled();
+  expect(api.updateReceipt).not.toHaveBeenCalled();
+  await user.click(dialog.getByRole("button", { name: "Zurück zur Prüfung" }));
+  expect(api.saveReceipt).not.toHaveBeenCalled();
+  expect(api.updateReceipt).not.toHaveBeenCalled();
+}
+
 describe("rendered receipt review", () => {
+  it("deduplicates amount warnings and clears only corrected fields on pasted receipts", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", totalMinor: 399, items: [{ rawName: "RAW", lineTotalMinor: 399, uncertainties: ["lineTotalMinor"] }],
+      uncertaintyFields: ["/totalMinor", "items.0.lineTotalMinor", "/items/0/lineTotalMinor", "merchantName"],
+      fieldSources: { totalMinor: " UNCERTAIN ", "items[0].lineTotalMinor": "uncertain" }
+    }));
+    const { user } = await openImportedReview(draft);
+    expect(screen.getByText("3 unsichere Felder")).toBeTruthy();
+    const total = money("Gedruckter Gesamtbetrag");
+    await user.clear(total);
+    expect(screen.getByText("3 unsichere Felder")).toBeTruthy();
+    await user.type(total, "4,00");
+    expect(screen.getByText("2 unsichere Felder")).toBeTruthy();
+    await replace(user, money("Positionssumme"), "4,00");
+    expect(screen.getByText("1 unsicheres Feld")).toBeTruthy();
+    expect(screen.queryByText(/Unsichere Erkennung/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    const saved = vi.mocked(api.saveReceipt).mock.calls[0][0].draft;
+    expect(saved.uncertaintyFields).toEqual(["merchantName"]);
+    expect(saved.items[0]).toMatchObject({ rawName: "RAW", lineTotalMinor: 400, uncertainties: [] });
+    expect(saved.fieldSources).toMatchObject({ totalMinor: "user_entered", "/totalMinor": "user_entered",
+      "items[0].lineTotalMinor": "user_entered", "items.0.lineTotalMinor": "user_entered" });
+  });
+
   async function openDetail(receipt: StoredReceipt, trash = false) {
     const entry = { id: receipt.id, merchantName: receipt.draft.merchantName, purchasedDate: null, purchasedTime: null, scannedAt: receipt.scannedAt, totalMinor: receipt.draft.totalMinor, currency: "CAD", positionCount: 1, status: receipt.status, validationState: receipt.validationState };
     vi.mocked(api.loadHistory).mockImplementation(async (_search, requestedTrash = false) => ({ receipts: requestedTrash === trash ? [entry] : [] }));
@@ -171,7 +191,242 @@ describe("rendered receipt review", () => {
     expect(screen.getByRole("heading", { name: "Deine Bons" })).toBeTruthy();
   });
 
-  it.each(["Stückpreis", "Positionssumme", "Gedruckte Zwischensumme", "Rabatte auf den Gesamtbon", "Steuern (GST/PST)", "Gedruckter Gesamtbetrag"])("preserves partial input and caret in %s through parent updates", async (label) => {
+  it("keeps invalid decimal keystrokes visible and blocks saving until the full input is valid", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", totalMinor: 149,
+      items: [{ rawName: "TEE", quantity: "-1", packageSize: "2 x 0.5", lineTotalMinor: 149 }]
+    }));
+    const { user, extractionId } = await openImportedReview(draft);
+    const quantity = screen.getByLabelText("Menge") as HTMLInputElement;
+    const size = screen.getByLabelText("Packungsgröße") as HTMLInputElement;
+    await user.type(quantity, "-1");
+    await user.type(size, "2 x 0.5");
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect.soft(quantity.value).toBe("-1");
+    expect.soft(size.value).toBe("2 x 0.5");
+    expect(api.saveReceipt).not.toHaveBeenCalled();
+    expect(screen.getByText("2 unsichere Felder")).toBeTruthy();
+    expect(quantity.checkValidity()).toBe(false);
+    expect(size.checkValidity()).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Fertig" }));
+    await user.click(screen.getByRole("button", { name: /Weiter/ }));
+    expect(screen.getByLabelText("Menge")).toBe(quantity);
+    await replace(user, quantity, "2");
+    await replace(user, size, "0,500001");
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(api.saveReceipt).toHaveBeenCalledOnce();
+    const saved = vi.mocked(api.saveReceipt).mock.calls[0][0];
+    expect(saved.extractionId).toBe(extractionId);
+    expect(saved.draft.uncertaintyFields).toEqual([]);
+    expect(saved.draft.items[0]).toMatchObject({ quantity: "2", packageSize: "0.500001", uncertainties: [], rawName: "TEE", lineTotalMinor: 149 });
+  });
+
+  it.each([["Menge", "2\n0.5"], ["Packungsgröße", "2\r\n0.5"]])("blocks multiline paste in %s before the browser joins digits", async (label, text) => {
+    const { user } = await openImportedReview();
+    const input = screen.getByLabelText(label) as HTMLInputElement;
+    await user.click(input);
+    await user.keyboard("{Control>}a{/Control}");
+    await user.paste(text);
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(api.saveReceipt).not.toHaveBeenCalled();
+    expect(input.checkValidity()).toBe(false);
+    expect(input.value).not.toBe("20.5");
+    await user.clear(input);
+    await user.paste("0,500001");
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(vi.mocked(api.saveReceipt).mock.calls[0][0].draft.items[0][label === "Menge" ? "quantity" : "packageSize"]).toBe("0.500001");
+  });
+
+  it("restores the original warning after clearing a committed correction", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", totalMinor: 100, items: [{ rawName: "RAW", quantity: "-1", lineTotalMinor: 100 }]
+    }));
+    const { user } = await openImportedReview(draft);
+    const quantity = screen.getByLabelText("Menge");
+    await user.type(quantity, "2");
+    await user.tab();
+    expect(quantity.getAttribute("placeholder")).toBe("Unbekannt");
+    await user.clear(quantity);
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    const saved = vi.mocked(api.saveReceipt).mock.calls[0][0].draft;
+    expect(saved.items[0]).toMatchObject({ quantity: null, uncertainties: ["quantity"] });
+    expect(saved.uncertaintyFields).toEqual(["items[0].quantity"]);
+    expect(saved.fieldSources["items[0].quantity"]).toBe("uncertain");
+  });
+
+  it("allows clearing an invalid paste without resolving the original warning", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", totalMinor: 100, items: [{ rawName: "RAW", quantity: "-1", lineTotalMinor: 100 }]
+    }));
+    const { user } = await openImportedReview(draft);
+    const quantity = screen.getByLabelText("Menge") as HTMLInputElement;
+    await user.click(quantity);
+    await user.paste("1.234,56");
+    await user.tab();
+    expect(quantity.value).toBe("1.234,56");
+    expect(screen.getByRole("alert").textContent).toContain("höchstens sechs Nachkommastellen");
+    await user.clear(quantity);
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    const saved = vi.mocked(api.saveReceipt).mock.calls[0][0].draft;
+    expect(saved.items[0]).toMatchObject({ quantity: null, uncertainties: ["quantity"], source: "uncertain" });
+    expect(saved.uncertaintyFields).toEqual(["items[0].quantity"]);
+    expect(saved.fieldSources["items[0].quantity"]).toBe("uncertain");
+  });
+
+  it("does not commit a valid prefix, a stale value or a truncated decimal when switching items", async () => {
+    const { user } = await openImportedReview();
+    const quantity = screen.getByLabelText("Menge") as HTMLInputElement;
+    await replace(user, quantity, "1,");
+    expect(quantity.value).toBe("1,");
+    await user.type(quantity, "0000001");
+    await user.click(screen.getByRole("button", { name: /＋ Artikel/ }));
+    expect(screen.getByLabelText("Menge")).toBe(quantity);
+    expect(quantity.value).toBe("1,0000001");
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(api.saveReceipt).not.toHaveBeenCalled();
+    await user.clear(quantity);
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(vi.mocked(api.saveReceipt).mock.calls[0][0].draft.items[0].quantity).toBeNull();
+  });
+
+  it("resolves only the corrected decimal warning and keeps the source extraction", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", totalMinor: 298, uncertaintyFields: ["items.0.quantity", "/items/0/packageSize", "items[0].sku"],
+      items: [{ rawName: "TEA RAW", quantity: "2 x 0.5", packageSize: "-1", unitPriceMinor: 149, lineTotalMinor: 298, uncertainties: ["sku"] }]
+    }));
+    const { user, extractionId } = await openImportedReview(draft);
+    expect(screen.getByText("3 unsichere Felder")).toBeTruthy();
+    expect(screen.getByLabelText("Menge").getAttribute("placeholder")).toBe("Bitte prüfen");
+    await user.type(screen.getByLabelText("Menge"), "2");
+    await user.tab();
+    expect(screen.getByText("2 unsichere Felder")).toBeTruthy();
+    expect(screen.getByLabelText("Packungsgröße").getAttribute("placeholder")).toBe("Bitte prüfen");
+    await user.type(screen.getByLabelText("Packungsgröße"), "0,500001");
+    await user.tab();
+    expect(screen.getByText("1 unsicheres Feld")).toBeTruthy();
+    expect(api.saveReceipt).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(api.saveReceipt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      extractionId, status: "draft", draft: expect.objectContaining({
+        totalMinor: 298, uncertaintyFields: ["items[0].sku"],
+        fieldSources: expect.objectContaining({ "items.0.quantity": "user_entered", "/items/0/packageSize": "user_entered" }),
+        items: [expect.objectContaining({
+          rawName: "TEA RAW", quantity: "2", packageSize: "0.500001", unitPriceMinor: 149, lineTotalMinor: 298,
+          source: "user_entered", verified: false, uncertainties: ["sku"]
+        })]
+      })
+    }));
+  });
+
+  it("keeps disputed tax provenance unresolved until a manual choice", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", items: [{ lineTotalMinor: 399 }], totalMinor: 418, taxTotalMinor: 19,
+      taxTreatment: "additional", fieldSources: { "/taxTreatment": " UNCERTAIN " }
+    }));
+    const { user } = await openImportedReview(draft);
+    const tax = screen.getByLabelText("Wie wird die Steuer berechnet?") as HTMLSelectElement;
+    expect(tax.value).toBe("unknown");
+    await user.selectOptions(tax, "additional");
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    await user.click(screen.getByRole("button", { name: "Einkauf speichern" }));
+    const saved = vi.mocked(api.saveReceipt).mock.calls[0][0].draft;
+    expect(saved.fieldSources.taxTreatment).toBe("user_entered");
+    expect(saved.fieldSources["/taxTreatment"]).toBeUndefined();
+  });
+
+  it("requires an explicit amount choice for zero tax against nonzero rows and invalidates a stale choice", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", items: [{ lineTotalMinor: 399 }], totalMinor: 399, taxTotalMinor: 0,
+      adjustments: [{ type: "tax", amountMinor: 19 }]
+    }));
+    const { user } = await openImportedReview(draft);
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    await checkDraftWarning(user, /abweichenden Steuerbeträge/);
+    const confirm = () => screen.getByRole("button", { name: /Steuerbetrag von/ });
+    await user.click(confirm());
+    expect(screen.getByText("Stimmt überein")).toBeTruthy();
+    await replace(user, money("Steuern"), "0,00");
+    expect(confirm()).toBeTruthy();
+    await user.clear(money("Steuern"));
+    await user.click(screen.getByRole("button", { name: /aus Steuerzeilen übernehmen/ }));
+    expect(money("Steuern").value).toBe("0,19");
+    expect(screen.queryByText("Stimmt überein")).toBeNull();
+    await user.selectOptions(screen.getByLabelText("Wie wird die Steuer berechnet?"), "included");
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    await user.click(screen.getByRole("button", { name: "Einkauf speichern" }));
+    expect(vi.mocked(api.saveReceipt).mock.calls[0][0].status).toBe("confirmed");
+    expect(vi.mocked(api.saveReceipt).mock.calls[0][0].draft).toMatchObject({
+      taxTotalMinor: 19, taxTreatment: "included", taxRowsMinor: 19, totalMinor: 399
+    });
+  });
+
+  it("requires an explicit tax choice even when the printed total matches one possible result", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", items: [{ lineTotalMinor: 149 }, { lineTotalMinor: 250 }],
+      taxTotalMinor: 19, totalMinor: 399, uncertaintyFields: ["/taxTreatment", "items[0].sku"]
+    }));
+    const { user, extractionId } = await openImportedReview(draft);
+    const tax = () => screen.getByLabelText("Wie wird die Steuer berechnet?");
+    expect((tax() as HTMLSelectElement).value).toBe("unknown");
+    const next = () => user.click(screen.getByRole("button", { name: "Weiter" }));
+    const save = () => screen.getByRole("button", { name: "Einkauf speichern" }) as HTMLButtonElement;
+    await next();
+    await checkDraftWarning(user, /ob die Steuer enthalten ist/);
+    await user.selectOptions(tax(), "additional");
+    await next();
+    await checkDraftWarning(user, /Differenz/);
+    await user.selectOptions(tax(), "included");
+    await next();
+    await user.click(save());
+    expect(api.saveReceipt).toHaveBeenCalledOnce();
+    expect(vi.mocked(api.saveReceipt).mock.calls[0][0]).toMatchObject({
+      status: "confirmed", extractionId, draft: { taxTreatment: "included", taxTotalMinor: 19,
+        totalMinor: 399, uncertaintyFields: ["items[0].sku"], fieldSources: { taxTreatment: "user_entered" } }
+    });
+  });
+
+  it("preserves historical totals on cancel and asks again on re-entry", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const draft = { ...exampleDraft(), taxTotalMinor: 19, totalMinor: 148 };
+    delete draft.taxTreatment;
+    const user = await openDetail({ ...stored(draft), calculations: calculateStoredReceipt(draft, "confirmed") });
+    for (let i = 0; i < 2; i++) {
+      expect(screen.getByText("Steuern (bisher zusätzlich)")).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: "Beleg bearbeiten" }));
+      const tax = screen.getByLabelText("Wie wird die Steuer berechnet?") as HTMLSelectElement;
+      expect(tax.value).toBe("unknown");
+      await user.selectOptions(tax, "additional");
+      if (!i) await user.click(screen.getByRole("button", { name: "Bearbeitung abbrechen" }));
+    }
+    expect(api.updateReceipt).not.toHaveBeenCalled();
+    await user.clear(money("Steuern"));
+    expect(screen.queryByLabelText("Wie wird die Steuer berechnet?")).toBeNull();
+    await user.type(money("Steuern"), "0,19");
+    expect((screen.getByLabelText("Wie wird die Steuer berechnet?") as HTMLSelectElement).value).toBe("unknown");
+  });
+
+  it("requires discount resolution and resets the decision when the amount changes", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", items: [{ lineTotalMinor: 399 }], receiptDiscountMinor: 50, totalMinor: 379,
+      adjustments: [{ type: "receipt_discount", amountMinor: 40 }, { type: "deposit", amountMinor: 25 }, { type: "fee", amountMinor: 5 }]
+    }));
+    const { user } = await openImportedReview(draft);
+    const confirm = () => screen.getByRole("button", { name: /Bonrabatt von/ });
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    await checkDraftWarning(user, /prüfe den Bonrabatt/);
+    expect(screen.getByText("Pfand")).toBeTruthy();
+    expect(screen.getByText("Gebühr")).toBeTruthy();
+    expect(screen.queryByLabelText("Wie wird die Steuer berechnet?")).toBeNull();
+    await user.click(confirm());
+    expect(screen.getByText("Stimmt überein")).toBeTruthy();
+    await replace(user, money("Rabatte auf den Gesamtbon"), "0,50");
+    expect(confirm()).toBeTruthy();
+    await user.clear(money("Rabatte auf den Gesamtbon"));
+    expect(screen.getByText("Rabatt aus Bonzeilen")).toBeTruthy();
+    expect(screen.getByText("Differenz")).toBeTruthy();
+  });
+
+  it.each(["Stückpreis", "Positionssumme", "Gedruckte Zwischensumme", "Rabatte auf den Gesamtbon", "Steuern", "Gedruckter Gesamtbetrag"])("preserves partial input and caret in %s through parent updates", async (label) => {
     const { user } = await openImportedReview();
     // Use the exact label rather than parsing punctuation in a regular expression.
     const input = screen.getByRole("textbox", { name: (name) => name.startsWith(label) }) as HTMLInputElement;
@@ -190,7 +445,7 @@ describe("rendered receipt review", () => {
     await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
     await waitFor(() => expect(api.saveReceipt).toHaveBeenCalledOnce());
     const saved = vi.mocked(api.saveReceipt).mock.calls[0][0].draft;
-    const value = label === "Stückpreis" ? saved.items[0].unitPriceMinor : label === "Positionssumme" ? saved.items[0].lineTotalMinor : label === "Gedruckte Zwischensumme" ? saved.subtotalMinor : label === "Rabatte auf den Gesamtbon" ? saved.receiptDiscountMinor : label === "Steuern (GST/PST)" ? saved.taxTotalMinor : saved.totalMinor;
+    const value = label === "Stückpreis" ? saved.items[0].unitPriceMinor : label === "Positionssumme" ? saved.items[0].lineTotalMinor : label === "Gedruckte Zwischensumme" ? saved.subtotalMinor : label === "Rabatte auf den Gesamtbon" ? saved.receiptDiscountMinor : label === "Steuern" ? saved.taxTotalMinor : saved.totalMinor;
     expect(value).toBe(132);
     expect(saved.items[0].rawName).toBe("COFFEE RAW");
     expect(saved.items[0].quantity).toBe("1.000001");
@@ -344,6 +599,29 @@ describe("rendered receipt review", () => {
     await user.click(within(dialog).getByRole("button", { name: "Trotzdem als Entwurf speichern" }));
     await waitFor(() => expect(api.saveReceipt).toHaveBeenCalledOnce());
     expect(vi.mocked(api.saveReceipt).mock.calls[0][0]).toMatchObject({ status: "draft", draft: { currency: "CAD", fieldSources: { currency: "uncertain" } } });
+  });
+
+  it("persists disputed tax and discount amounts only as an explicit draft", async () => {
+    const { draft } = parsePastedReceiptJson(JSON.stringify({
+      currency: "EUR", items: [{ lineTotalMinor: 399 }], totalMinor: 349, taxTotalMinor: 0, receiptDiscountMinor: 50,
+      adjustments: [{ type: "tax", amountMinor: 19 }, { type: "receipt_discount", amountMinor: 40 }]
+    }));
+    const { user } = await openImportedReview(draft);
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    await user.click(screen.getByRole("button", { name: "Einkauf speichern" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText(/Steuerbeträge.*Bonrabatt/)).toBeTruthy();
+    expect(api.saveReceipt).not.toHaveBeenCalled();
+    await user.click(dialog.getByRole("button", { name: "Trotzdem als Entwurf speichern" }));
+    expect(api.saveReceipt).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "draft", draft }));
+  });
+
+  it("reports a missing line price even when the known lines match the printed total", async () => {
+    const draft = exampleDraft();
+    draft.items.push(createEmptyItem(2));
+    const { user } = await openImportedReview(draft);
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    await checkDraftWarning(user, /Angaben unvollständig/);
   });
 
   it("retains missing printed totals when explicitly saving an incomplete draft", async () => {

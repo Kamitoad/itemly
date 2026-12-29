@@ -1,7 +1,9 @@
 import type { ReceiptDatabase } from "./database.js";
+import { replaceReceiptItems } from "../shared/receipt-edit.js";
 import { confirmedReceiptError, receiptValidationState } from "../shared/receipt-validation.js";
 import {
   calculateReceipt,
+  calculateStoredReceipt,
   receiptDraftSchema,
   updateReceiptSchema,
   receiptMutationSchema,
@@ -144,7 +146,7 @@ function persistReceipt(db: ReceiptDatabase, request: SaveReceiptRequest, update
         calculation.itemCount === null ? null : String(calculation.itemCount),
         calculation.positionCount,
         request.status,
-        receiptValidationState(draft),
+        receiptValidationState(draft, calculation),
         createdAt,
         request.status === "confirmed" ? previous?.confirmedAt ?? createdAt : null,
         draft.notes,
@@ -294,6 +296,7 @@ export function changeReceiptDeleted(db: ReceiptDatabase, id: string, input: Rec
 type Row = Record<string, unknown>;
 
 function mapStoredDraft(receipt: Row, items: Row[], adjustments: Row[], payment: Row | undefined, savedDraft?: ReceiptDraft): ReceiptDraft {
+  const reviewOnClear = new Map(savedDraft?.items.map((item) => [item.id, item.reviewOnClear]));
   return receiptDraftSchema.parse({
     schemaVersion: receipt.schema_version,
     merchantName: receipt.merchant_name_snapshot,
@@ -311,6 +314,10 @@ function mapStoredDraft(receipt: Row, items: Row[], adjustments: Row[], payment:
     subtotalMinor: receipt.subtotal_minor,
     receiptDiscountMinor: receipt.discount_total_minor,
     taxTotalMinor: receipt.tax_total_minor,
+    taxTreatment: savedDraft?.taxTreatment,
+    taxRowsMinor: savedDraft?.taxRowsMinor,
+    taxConfirmation: savedDraft?.taxConfirmation,
+    discountConfirmation: savedDraft?.discountConfirmation,
     totalMinor: receipt.total_minor,
     notes: receipt.notes,
     items: items.map((item) => ({
@@ -335,6 +342,7 @@ function mapStoredDraft(receipt: Row, items: Row[], adjustments: Row[], payment:
       notes: item.notes,
       verified: Boolean(item.verified),
       uncertainties: JSON.parse(String(item.uncertainty_fields)),
+      reviewOnClear: reviewOnClear.get(String(item.id)),
       source: item.source,
       excluded: Boolean(item.excluded)
     })),
@@ -368,6 +376,12 @@ export function getReceipt(db: ReceiptDatabase, id: string) {
     } catch { /* Older audit data may not contain a complete draft. */ }
   }
   const draft = mapStoredDraft(receipt, items, adjustments, payment, savedDraft);
+  // The audit snapshot uses the saved array order. SQLite reads in printed line order.
+  if (savedDraft && savedDraft.items.some((item, index) => item.id !== draft.items[index]?.id)) {
+    const remapped = replaceReceiptItems(savedDraft, draft.items);
+    draft.fieldSources = remapped.fieldSources;
+    draft.uncertaintyFields = remapped.uncertaintyFields;
+  }
   return {
     id,
     revision: Number(receipt.revision),
@@ -377,7 +391,7 @@ export function getReceipt(db: ReceiptDatabase, id: string) {
     scannedAt: receipt.scanned_at,
     confirmedAt: receipt.confirmed_at as string | null,
     draft,
-    calculations: calculateReceipt(draft),
+    calculations: calculateStoredReceipt(draft, receipt.status === "confirmed" ? "confirmed" : "draft"),
     attachment: attachment
       ? {
           token: attachment.storage_reference,
