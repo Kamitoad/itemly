@@ -22,6 +22,15 @@ Before coding, map the relevant paths below to the issue's acceptance IDs. For e
 
 During review, challenge at least one assumption with a counterexample. Record the result in the PR evidence table and mark any untested required path **Unverified**. Add a regression test for each reproduced defect where feasible.
 
+## Triage new findings
+
+During implementation, testing and review, recommend **where to fix each finding** and **whether it blocks this merge**. Give a priority and a short reason based on the affected acceptance criterion, user impact and available workaround. Compare with the target branch when practical.
+
+- **Fix in the current issue or PR** if a mandatory criterion fails or the change introduces a regression. Block merge until the fix passes the relevant checks.
+- **Track separately** if the fix is independent, acceptance still passes and the product remains safe to use. A related topic alone does not justify expanding the PR. Search for an existing issue and link it. If none exists, propose one with reproduction steps and the expected result. Create it only when authorized.
+- **Escalate critical risks immediately.** Block the affected merge or release for risks such as data loss, a security breach or a broken core workflow, even if a separate issue owns the fix.
+- **Investigate unclear failures.** For a failed CI run, check logs and compare with the target branch. If a runner outage prevented a test from running, mark that test **Unverified**. A failed test is **Failed**. Keep the merge pending until required checks pass.
+
 ## Organizing the backlog
 
 Choose at most one [goal label](docs/GITHUB-PLAN.md) for the outcome a ticket supports. A version milestone is a separate release commitment. Keep independent work in linked issues and add a sub-issue only when the parent owns that scope. Use **blocked by** for a required deliverable. When only a subset is needed, link the specific checks in the body so unrelated work can proceed.
@@ -43,6 +52,6 @@ Pick effort to match the task. For feature planning or implementation, give a sh
 
 - **Plan** — Read the issue, related PRs and relevant code. Draft the outcome, non-goals, decisions needed and acceptance checks. Do not publish a draft.
 - **Build** — Implement the agreed issue. Test each original requirement and report the result, evidence, assumptions and remaining work.
-- **Review** — For integration, significant changes or release, start a fresh review with the original issue and commit. Check the workflow before reading the implementation summary. Separate reproduced defects, suspicions and unverified cases. Report without editing.
+- **Review** — For integration, significant changes or release, start a fresh review with the original issue and commit. Check the workflow before reading the implementation summary. Separate reproduced defects, suspicions and unverified cases. [Triage each finding](#triage-new-findings) and report without editing.
 
 Group fixes only when they can be verified and reverted together. Address data loss separately. Retest the defect and the normal path. Under time pressure the owner can defer scope explicitly and link the remaining work. Keep checks for retained requirements. Hand off the issue, commit, decisions, evidence, open items and next owner.
