@@ -40,6 +40,14 @@ Visible review and arithmetic reconciliation
 Atomic SQLite save + optional original image
 ```
 
+### Capture to review (#54)
+
+`src/useReceiptCapture.ts` owns selection, preview lifetime and the active picker, scan or JSON import. Each operation has its own abort signal. Replacing the photo or editing the pasted input invalidates a pending import immediately. Navigation invalidates pending work. Late completions cannot open review, clear a newer operation or replace its notice. A browser abort cannot undo work already accepted by a service.
+
+External analysis requires a configured recipient, disclosure and a fresh tap per attempt. The existing web adapter discloses the host and optional port only. It rejects missing or changed recipients before extraction (HTTP 409, reload the page) and refuses provider redirects. Android stays manual. A prepared phone image remains available for manual review even if configuration fails.
+
+The coordinator passes the draft, locally prepared attachment when available, extraction reference and notice to the existing review flow. The app owns review edits, receipt identity and save mutation IDs. A test can inject an analysis client with deferred responses. No simulation is registered in the shipped app.
+
 ### Automatic scan outcomes (#53)
 
 `shared/automatic-scan.ts` classifies **one** attempt without making a request. The existing web adapter maps the provider envelope to that contract. The client checks the response schema and applies the same evidence and review rules before displaying a completed scan. Android capture remains manual. Pasted JSON retains its own parser, optional fences and clipboard repairs.

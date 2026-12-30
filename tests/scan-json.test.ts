@@ -104,6 +104,10 @@ describe("automatic JSON member names (#53 V1–V4)", () => {
     const image = new File(["test"], "fixture.png", { type: "image/png" });
     await expect(extractReceipt(image)).rejects.toThrow(/ungültig/);
     expect(request).toHaveBeenCalledOnce();
-    await expect(extractReceipt(image)).resolves.toMatchObject({ draft: result.draft });
+    const signal = new AbortController().signal;
+    await expect(extractReceipt(image, signal, "fixture.test")).resolves.toMatchObject({ draft: result.draft });
+    const options = request.mock.calls[1][1];
+    expect(options.signal).toBe(signal);
+    expect(options.body.get("recipient")).toBe("fixture.test");
   });
 });

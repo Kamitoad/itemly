@@ -9,6 +9,12 @@ import { needsCurrencyReview, UNKNOWN_CURRENCY } from "../shared/currency.js";
 afterEach(() => vi.unstubAllGlobals());
 
 describe("extraction adapters", () => {
+  it("discloses only the configured recipient and fails closed on invalid endpoints", () => {
+    expect(new OpenAICompatibleExtractor("fixture", "test", "https://user:pass@provider.invalid:8443/v1?key=private").recipient)
+      .toBe("provider.invalid:8443");
+    expect(new OpenAICompatibleExtractor("fixture", "test", "invalid").recipient).toBe("");
+  });
+
   it.each(["UNCERTAIN", "derived ", "estimated", "user_entered", ""])("requires review of tax provenance %j on both imports", async (source) => {
     const content = JSON.stringify({
       currency: "EUR", items: [{ lineTotalMinor: 399 }], totalMinor: 418, taxTotalMinor: 19,
@@ -25,6 +31,7 @@ describe("extraction adapters", () => {
       expect(confirmedReceiptError("confirmed", setTaxTreatment(draft, "additional"))).toBeNull();
     }
     expect(request).toHaveBeenCalledOnce();
+    expect(request).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ redirect: "error" }));
   });
 
   it.each([0, 17])("blocks conflicting tax rows despite a matching printed total and tax of %i", async (taxTotalMinor) => {

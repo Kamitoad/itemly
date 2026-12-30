@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { calculateReceipt, createEmptyDraft, createEmptyItem, createUuid, type ExtractionResponse } from "../shared/receipt.js";
 import "./dialog.js";
 import App from "../src/App.js";
+import type { AnalysisClient } from "../src/useReceiptCapture.js";
 import { classifyScan, readScanResponse } from "../shared/automatic-scan.js";
 import * as api from "../src/api.js";
 import { selectNativeImage } from "../src/native/image-picker.js";
@@ -49,15 +50,15 @@ beforeEach(() => {
   vi.resetAllMocks();
   localStorage.clear();
   vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
-  vi.mocked(api.loadConfig).mockResolvedValue({ extractionMode: "external", provider: "fixture", model: "test", disclosure: "Test" });
+  vi.mocked(api.loadConfig).mockResolvedValue({ extractionMode: "external", provider: "fixture", recipient: "fixture.test", model: "test", disclosure: "Test" });
   vi.mocked(api.loadHistory).mockResolvedValue({ receipts: [] });
 });
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-function start() {
+function start(analyze?: AnalysisClient["analyze"]) {
   const user = userEvent.setup();
-  render(<StrictMode><App /></StrictMode>);
+  render(<StrictMode><App analysisClient={analyze ? { analyze, loadConfig: api.loadConfig } : undefined} /></StrictMode>);
   return (name: string | RegExp) => user.click(screen.getByRole("button", { name }));
 }
 
@@ -73,7 +74,7 @@ async function pendingScan(click: ReturnType<typeof start>) {
   vi.mocked(api.extractReceipt).mockReturnValueOnce(pending.promise);
   await click("Neuen Bon hinzufügen");
   await chooseImage(click, scan("a"));
-  await click(/Bon jetzt analysieren/);
+  await click("Mit fixture.test analysieren");
   expect(screen.getByRole("heading", { name: "Kassenbon wird analysiert" })).toBeTruthy();
   return pending;
 }
@@ -95,6 +96,125 @@ function expectNoWrite() {
 }
 
 describe("receipt capture ownership", () => {
+  it.each(["loading", "failed", "no recipient", "no disclosure"])("keeps the photo usable without analysis when config is %s", async (state) => {
+    if (state === "loading") vi.mocked(api.loadConfig).mockReturnValue(deferred<api.AppConfig>().promise);
+    else if (state === "failed") vi.mocked(api.loadConfig).mockRejectedValue(new Error("offline"));
+    else vi.mocked(api.loadConfig).mockResolvedValue({
+      extractionMode: "external", provider: "fixture", recipient: state === "no recipient" ? " " : "fixture.test", model: null,
+      disclosure: state === "no disclosure" ? " " : "Test"
+    });
+    const client = vi.fn<AnalysisClient["analyze"]>();
+    const click = start(client);
+    await click("Neuen Bon hinzufügen");
+    await chooseImage(click, scan("a"));
+    window.dispatchEvent(new Event("online"));
+    expect(screen.queryByRole("button", { name: /analysieren/i })).toBeNull();
+    await click("Mit Bild manuell erfassen");
+    await click("Originalbon");
+    expect(screen.getByAltText("Originaler Kassenbon").getAttribute("src")).toBe("/images/a.jpg");
+    expect(client).not.toHaveBeenCalled();
+    expect(api.extractReceipt).not.toHaveBeenCalled();
+    expectNoWrite();
+  });
+
+  it("keeps manual phone capture available without an analysis service", async () => {
+    vi.mocked(api.loadConfig).mockResolvedValue({
+      extractionMode: "manual", provider: "manual", model: null, disclosure: "Das Bild bleibt lokal."
+    });
+    const local = scan("a");
+    vi.mocked(api.extractReceipt).mockResolvedValueOnce({
+      ...local, draft: createEmptyDraft(), extraction: { ...local.extraction, provider: "manual", status: "manual" }
+    });
+    const client = vi.fn<AnalysisClient["analyze"]>();
+    const click = start(client);
+    await click("Neuen Bon hinzufügen");
+    await chooseImage(click, local);
+    await click("Bild übernehmen");
+    await click("Originalbon");
+    expect(screen.getByAltText("Originaler Kassenbon").getAttribute("src")).toBe(local.attachment.imageUrl);
+    expect(client).not.toHaveBeenCalled();
+    expectNoWrite();
+  });
+
+  it("rejects invalid client results without retries and keeps the photo", async () => {
+    const client = vi.fn<AnalysisClient["analyze"]>().mockResolvedValueOnce({ ...scan("a"), draft: null });
+    const click = start(client);
+    await click("Neuen Bon hinzufügen");
+    await chooseImage(click, scan("a"));
+    await click("Mit fixture.test analysieren");
+    window.dispatchEvent(new Event("online"));
+    expect(screen.getByRole("alert").textContent).toContain("Auswertung ist fehlgeschlagen");
+    expect(client).toHaveBeenCalledOnce();
+    await click("Mit Bild manuell erfassen");
+    await click("Originalbon");
+    expect(screen.getByAltText("Originaler Kassenbon").getAttribute("src")).toBe("/images/a.jpg");
+    expectNoWrite();
+  });
+
+  it("allows declining a disclosed analysis without uploading the selected image", async () => {
+    const client = vi.fn<AnalysisClient["analyze"]>();
+    const click = start(client);
+    await click("Neuen Bon hinzufügen");
+    await chooseImage(click, scan("a"), "Foto aufnehmen");
+    expect(screen.getByText("Test")).toBeTruthy();
+    expect(screen.getByText(/zweiter Versuch.*Kosten/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Mit fixture.test analysieren" })).toBeTruthy();
+    await click("Mit Bild manuell erfassen");
+    window.dispatchEvent(new Event("online"));
+    expect(client).not.toHaveBeenCalled();
+    expect(api.extractReceipt).not.toHaveBeenCalled();
+    expectNoWrite();
+  });
+
+  it.each(["success", "failure"])("cancels one scan and ignores its late %s during a new attempt", async (outcome) => {
+    const first = deferred<ExtractionResponse>();
+    const second = deferred<unknown>();
+    const client = vi.fn<AnalysisClient["analyze"]>().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const click = start(client);
+    await click("Neuen Bon hinzufügen");
+    const local = scan("a");
+    await chooseImage(click, local);
+    window.dispatchEvent(new Event("online"));
+    expect(client).not.toHaveBeenCalled();
+    const button = screen.getByRole("button", { name: "Mit fixture.test analysieren" });
+    act(() => { button.click(); button.click(); });
+    expect(client).toHaveBeenCalledOnce();
+    const request = client.mock.calls[0][0];
+    expect(request.file.name).toBe("a.jpg");
+    await click("Analyse abbrechen");
+    expect(request.signal.aborted).toBe(true);
+    await click("Mit fixture.test analysieren");
+    const next = client.mock.calls[1][0];
+    expect(next.file).toBe(request.file);
+    expect(next.scanId).not.toBe(request.scanId);
+    await act(async () => {
+      if (outcome === "success") first.resolve(scan("a"));
+      else first.reject(new Error("private"));
+    });
+    expect(screen.getByRole("button", { name: "Analyse abbrechen" })).toBeTruthy();
+    const result = scan("b");
+    await act(async () => second.resolve({ ...result, receiptId: "foreign", id: "foreign" }));
+    fireEvent.change(screen.getByDisplayValue("Shop b"), { target: { value: "Corrected" } });
+    await click("Originalbon");
+    expect(screen.getByAltText("Originaler Kassenbon").getAttribute("src")).toBe("/images/a.jpg");
+    await click("Weiter");
+    await click("Zurück zur Prüfung");
+    expect(screen.getByDisplayValue("Corrected")).toBeTruthy();
+    expect(client).toHaveBeenCalledTimes(2);
+    expectNoWrite();
+    vi.mocked(api.saveReceipt).mockImplementationOnce(async (input) => {
+      const receipt = saved(input);
+      return { id: receipt.id, receipt };
+    });
+    await click("Als Entwurf");
+    const input = vi.mocked(api.saveReceipt).mock.calls[0][0];
+    expect(input).toMatchObject({ attachment: local.attachment, extractionId: result.extraction.id, status: "draft" });
+    expect(input.draft.merchantName).toBe("Corrected");
+    expect(input.clientMutationId).not.toBe(next.scanId);
+    expect(input).not.toHaveProperty("receiptId");
+    expect(api.updateReceipt).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["totalMinor", "uncertain", "Gedruckter Gesamtbetrag"],
     ["totalMinor", "estimated", "Gedruckter Gesamtbetrag"],
@@ -258,10 +378,11 @@ describe("receipt capture ownership", () => {
     const click = start();
     const a = await pendingScan(click);
     await act(async () => a.reject(new Error("Current scan failed")));
-    expect(screen.getByRole("alert").textContent).toContain("Current scan failed");
+    expect(screen.getByRole("alert").textContent).toContain("Auswertung ist fehlgeschlagen");
+    expect(screen.queryByText(/Current scan failed/)).toBeNull();
     expect(screen.getByAltText("Vorschau des ausgewählten Kassenbons").getAttribute("src")).toBe("/images/a.jpg");
     vi.mocked(api.extractReceipt).mockResolvedValueOnce(scan("a"));
-    await click(/Bon jetzt analysieren/);
+    await click("Mit fixture.test analysieren");
     expect(screen.getByDisplayValue("Shop a")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
     expectNoWrite();
@@ -276,7 +397,7 @@ describe("receipt capture ownership", () => {
     await chooseImage(click, b);
     const next = deferred<ExtractionResponse>();
     vi.mocked(api.extractReceipt).mockReturnValueOnce(next.promise);
-    await click(/Bon jetzt analysieren/);
+    await click("Mit fixture.test analysieren");
     await act(async () => a.resolve(scan("a")));
     expect(screen.getByAltText("Kassenbon während der Analyse").getAttribute("src")).toBe("/images/b.jpg");
     await act(async () => next.resolve(b));
@@ -314,6 +435,33 @@ describe("receipt capture ownership", () => {
     });
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByAltText("Vorschau des Originalbons").getAttribute("src")).toBe("/images/b.jpg");
+    expectNoWrite();
+  });
+
+  it.each(["success", "failure"])("starts import B while A is pending and ignores late A %s", async (outcome) => {
+    const click = start();
+    const a = await pendingImport(click);
+    await chooseImage(click, scan("b"), "Anderes Bild wählen");
+    const content = '{"merchantName":"B"}';
+    fireEvent.change(screen.getByLabelText("Antwort aus ChatGPT"), { target: { value: content } });
+    const b = deferred<ExtractionResponse>();
+    vi.mocked(api.importChatGptReceipt).mockReturnValueOnce(b.promise);
+    await click(/JSON prüfen und übernehmen/);
+    expect(api.importChatGptReceipt).toHaveBeenLastCalledWith(content, expect.objectContaining({ name: "b.jpg" }));
+    await act(async () => {
+      if (outcome === "success") a.resolve(scan("a"));
+      else a.reject(new Error("Old import failed"));
+    });
+    expect(screen.getByDisplayValue(content)).toBeTruthy();
+    expect(screen.getByAltText("Vorschau des Originalbons").getAttribute("src")).toBe("/images/b.jpg");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/übernommen\. Bitte/)).toBeNull();
+    const submit = screen.getByRole("button", { name: /JSON wird geprüft/ });
+    expect(submit.hasAttribute("disabled")).toBe(true);
+    await click(/JSON wird geprüft/);
+    expect(api.importChatGptReceipt).toHaveBeenCalledTimes(2);
+    await act(async () => b.resolve(scan("b")));
+    expect(screen.getByDisplayValue("Shop b")).toBeTruthy();
     expectNoWrite();
   });
 

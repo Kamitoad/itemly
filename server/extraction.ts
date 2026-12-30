@@ -46,6 +46,7 @@ export interface ExtractionResult {
 
 export interface ReceiptExtractor {
   readonly provider: string;
+  readonly recipient?: string;
   readonly model: string | null;
   extract(image: Buffer, mimeType: string): Promise<ExtractionResult>;
 }
@@ -62,6 +63,16 @@ export class ManualExtractor implements ReceiptExtractor {
 
 export class OpenAICompatibleExtractor implements ReceiptExtractor {
   readonly provider = "openai-compatible";
+
+  // Disclose the configured destination without credentials, paths or query strings.
+  get recipient(): string {
+    try {
+      const url = new URL(this.baseUrl);
+      return ["https:", "http:"].includes(url.protocol) ? url.host : "";
+    } catch {
+      return "";
+    }
+  }
 
   constructor(
     private readonly apiKey: string,
@@ -88,6 +99,7 @@ export class OpenAICompatibleExtractor implements ReceiptExtractor {
     const dataUrl = `data:${mimeType};base64,${image.toString("base64")}`;
     return fetch(`${this.baseUrl.replace(/\/$/, "")}/chat/completions`, {
       method: "POST",
+      redirect: "error",
       headers: {
         Authorization: `Bearer ${this.apiKey}`,
         "Content-Type": "application/json"

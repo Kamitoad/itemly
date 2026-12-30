@@ -25,11 +25,12 @@ export function prepareReceiptImage(file: File): Promise<AttachmentToken | null>
   return Promise.resolve(null);
 }
 
-export async function extractReceipt(file: File): Promise<ExtractionResponse> {
+export async function extractReceipt(file: File, signal?: AbortSignal, recipient?: string): Promise<ExtractionResponse> {
   if (Capacitor.isNativePlatform()) return readScanResponse(await nativeApi.extractReceipt(file));
   const data = new FormData();
   data.append("receipt", file);
-  return json("/api/extractions", { method: "POST", body: data }, (text) => {
+  if (recipient) data.append("recipient", recipient);
+  return json("/api/extractions", { method: "POST", body: data, signal }, (text) => {
     const decoded = parseScanJson(text, "envelope");
     if (decoded.kind !== "json") throw new Error("Die Antwort des Dienstes ist ungültig.");
     return readScanResponse(decoded.value);

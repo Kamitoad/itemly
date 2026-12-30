@@ -16,55 +16,39 @@ import ReceiptImage from "./components/ReceiptImage.js";
 import { ReceiptIcon, ReceiptLargeIcon, CameraIcon, ImageIcon, CheckIcon, AlertIcon, ArrowIcon, ShieldIcon, LockIcon, HistoryIcon, ChevronIcon, DatabaseIcon, DownloadIcon, SearchIcon, CodeIcon, SunIcon, MoonIcon } from "./components/icons.js";
 import { Capacitor } from "@capacitor/core";
 import { groupHistoryEntries } from "./history";
-import { selectNativeImage } from "./native/image-picker";
+import { useReceiptCapture, type AnalysisClient, type CapturedReceipt, type Notice } from "./useReceiptCapture";
 import { applyCurrencyPreference, isKnownCurrency, needsCurrencyReview } from "../shared/currency";
-import { scanFailureMessages } from "../shared/automatic-scan";
 import { reviewWarnings } from "../shared/receipt-edit";
 import { currencyToRemember, readLastCurrency, writeLastCurrency } from "./currency-preference";
 import {
-  extractReceipt,
-  importChatGptReceipt,
-  loadConfig,
   loadHistory,
   loadReceipt,
-  prepareReceiptImage,
   saveReceipt,
   updateReceipt,
   changeReceiptDeleted,
-  type AppConfig,
   type HistoryEntry,
   type StoredReceipt
 } from "./api";
 
-type Screen = "capture" | "json-import" | "extracting" | "review" | "save" | "history" | "detail";
-type Notice = { tone: "success" | "warning" | "error"; message: string } | null;
+type Screen = "capture" | "json-import" | "review" | "save" | "history" | "detail";
 type Theme = "light" | "dark";
 
-export default function App() {
+export default function App({ analysisClient }: { analysisClient?: AnalysisClient }) {
   const [lastCurrency, setLastCurrency] = useState<string | null>(readLastCurrency);
   const [theme, setTheme] = useState<Theme>(() => document.documentElement.dataset.theme === "dark" ? "dark" : "light");
   const [screen, setScreen] = useState<Screen>("history");
-  const [config, setConfig] = useState<AppConfig | null>(null);
-  const [file, setFile] = useState<File | null>(null);
-  const [selectingImage, setSelectingImage] = useState(false);
-  const [imageError, setImageError] = useState<string | null>(null);
-  // A result belongs only to the capture that started it, even if the same screen reopens.
-  const captureVersion = useRef(0);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [draft, setDraft] = useState<ReceiptDraft>(() => createEmptyDraft());
   const [attachment, setAttachment] = useState<AttachmentToken | null>(null);
   const [extractionId, setExtractionId] = useState<string | null>(null);
   const [clientMutationId, setClientMutationId] = useState(() => createUuid());
-  const [notice, setNotice] = useState<Notice>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [saving, setSaving] = useState(false);
   const [selectedReceipt, setSelectedReceipt] = useState<StoredReceipt | null>(null);
   const [editingReceipt, setEditingReceipt] = useState<{ id: string; revision: number } | null>(null);
   const receiptActionId = useRef(createUuid());
   const [focusedItemId, setFocusedItemId] = useState<string | null>(null);
 
-  useEffect(() => {
-    loadConfig().then(setConfig).catch((error: Error) => setNotice({ tone: "error", message: error.message }));
-  }, []);
+  const capture = useReceiptCapture(openReview, analysisClient);
 
   useEffect(() => {
     if (lastCurrency) return;
@@ -86,18 +70,14 @@ export default function App() {
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#0a1117" : "#176b4d");
   }, [theme]);
 
-  useEffect(() => () => {
-    if (previewUrl?.startsWith("blob:")) URL.revokeObjectURL(previewUrl);
-  }, [previewUrl]);
-
   function navigate(next: Screen) {
     setNotice(null);
     navigateKeepingNotice(next);
   }
 
   function navigateKeepingNotice(next: Screen) {
-    captureVersion.current += 1;
-    setSelectingImage(false);
+    capture.cancel();
+    if (next === "history" || next === "detail") capture.clearPhoto();
     setScreen(next);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -105,10 +85,7 @@ export default function App() {
   function resetCapture() {
     setEditingReceipt(null);
     setFocusedItemId(null);
-    if (previewUrl?.startsWith("blob:")) URL.revokeObjectURL(previewUrl);
-    setFile(null);
-    setImageError(null);
-    setPreviewUrl(null);
+    capture.clearPhoto();
     setDraft(createEmptyDraft());
     setAttachment(null);
     setExtractionId(null);
@@ -117,104 +94,11 @@ export default function App() {
     navigate("capture");
   }
 
-  async function chooseFile(selected: File | null) {
-    if (!selected) return;
-    if (!selected.type.startsWith("image/")) {
-      setImageError("Bitte wähle eine Bilddatei aus.");
-      return;
-    }
-    const selectionId = ++captureVersion.current;
-    setSelectingImage(true);
-    setImageError(null);
-    try {
-      const prepared = await prepareReceiptImage(selected);
-      const nextPreview = prepared?.imageUrl ?? URL.createObjectURL(selected);
-      if (selectionId !== captureVersion.current) {
-        URL.revokeObjectURL(nextPreview);
-        return;
-      }
-      setFile(selected);
-      setPreviewUrl(nextPreview);
-      setNotice(null);
-    } catch (error) {
-      if (selectionId !== captureVersion.current) return;
-      setFile(null);
-      setPreviewUrl(null);
-      setImageError(error instanceof Error ? error.message : "Das Bonbild konnte nicht gelesen werden. Der JSON-Import ist ohne Bild möglich.");
-    } finally {
-      if (selectionId === captureVersion.current) setSelectingImage(false);
-    }
-  }
-
-  async function pickNativeImage(source: "camera" | "gallery") {
-    const selectionId = ++captureVersion.current;
-    setSelectingImage(true);
-    setImageError(null);
-    try {
-      const selected = await selectNativeImage(source);
-      if (selectionId === captureVersion.current && selected) await chooseFile(selected);
-    } catch (error) {
-      if (selectionId !== captureVersion.current) return;
-      setImageError(error instanceof Error ? error.message : "Das Bonbild konnte nicht ausgewählt werden.");
-    } finally {
-      if (selectionId === captureVersion.current) setSelectingImage(false);
-    }
-  }
-
-  async function analyze() {
-    if (!file) return;
-    navigate("extracting");
-    const version = captureVersion.current;
-    try {
-      const result = await extractReceipt(file);
-      if (version !== captureVersion.current) return;
-      setDraft(applyCurrencyPreference(result.draft, lastCurrency));
-      setAttachment(result.attachment);
-      setExtractionId(result.extraction.id);
-      setPreviewUrl(result.attachment?.imageUrl ?? previewUrl);
-      if (result.extraction.duplicateReceiptId) {
-        setNotice({ tone: "warning", message: "Dieses Bonbild wurde bereits gespeichert. Du kannst die vorhandene Version im Verlauf öffnen." });
-      } else if (result.extraction.status === "failed") {
-        const reason = scanFailureMessages[result.extraction.failure ?? "provider"];
-        setNotice({ tone: "warning", message: `${reason} Das Bild bleibt erhalten. Bitte erfasse die Werte manuell.` });
-      } else if (result.extraction.status === "manual") {
-        setNotice({ tone: "warning", message: "Kein KI-Dienst ist eingerichtet. Das Bild ist bereit für die manuelle Erfassung." });
-      } else {
-        setNotice({ tone: "success", message: "Scan abgeschlossen. Bitte prüfe alle erkannten Angaben." });
-      }
-      navigateKeepingNotice("review");
-    } catch (error) {
-      if (version !== captureVersion.current) return;
-      setNotice({ tone: "error", message: error instanceof Error ? error.message : "Die Analyse ist fehlgeschlagen." });
-      navigateKeepingNotice("capture");
-    }
-  }
-
-  async function importFromChatGpt(content: string) {
-    const version = ++captureVersion.current;
-    let result;
-    try {
-      result = await importChatGptReceipt(content, file);
-    } catch (error) {
-      if (version !== captureVersion.current) return;
-      throw error;
-    }
-    if (version !== captureVersion.current) return;
-    setDraft(applyCurrencyPreference(result.draft, lastCurrency));
-    setAttachment(result.attachment);
-    setExtractionId(result.extraction.id);
-    setPreviewUrl(result.attachment?.imageUrl ?? previewUrl);
-    setNotice(result.extraction.duplicateReceiptId
-      ? { tone: "warning", message: "Dieses Bonbild wurde bereits gespeichert. Prüfe den importierten Entwurf, bevor du fortfährst." }
-      : { tone: "success", message: "ChatGPT-JSON wurde geprüft und übernommen. Bitte kontrolliere jetzt alle Angaben." });
-    navigateKeepingNotice("review");
-  }
-
-  function startManual() {
-    setDraft(applyCurrencyPreference(createEmptyDraft(), lastCurrency));
-    setAttachment(null);
-    setExtractionId(null);
-    setNotice({ tone: "warning", message: "Manuelle Erfassung: Unbekannte Angaben können leer bleiben." });
+  function openReview(receipt: CapturedReceipt) {
+    setDraft(applyCurrencyPreference(receipt.draft, lastCurrency));
+    setAttachment(receipt.attachment);
+    setExtractionId(receipt.extractionId);
+    setNotice(receipt.notice);
     navigateKeepingNotice("review");
   }
 
@@ -257,9 +141,7 @@ export default function App() {
     if (!selectedReceipt || selectedReceipt.deletedAt) return;
     setDraft(structuredClone(selectedReceipt.draft));
     setAttachment(selectedReceipt.attachment);
-    setPreviewUrl(selectedReceipt.attachment?.imageUrl ?? null);
     setExtractionId(null);
-    setFile(null);
     setClientMutationId(createUuid());
     setEditingReceipt({ id: selectedReceipt.id, revision: selectedReceipt.revision });
     setFocusedItemId(itemId);
@@ -295,7 +177,7 @@ export default function App() {
     } finally { setSaving(false); }
   }
 
-  const activeStep = screen === "capture" || screen === "json-import" || screen === "extracting" ? 0 : screen === "review" ? 1 : 2;
+  const activeStep = screen === "capture" || screen === "json-import" ? 0 : screen === "review" ? 1 : 2;
 
   return (
     <div className="app-shell">
@@ -322,40 +204,16 @@ export default function App() {
       <main>
         {screen !== "history" && screen !== "detail" && <Progress active={activeStep} />}
         {notice && <NoticeBanner notice={notice} onClose={() => setNotice(null)} />}
-        {screen === "capture" && (
-          <CaptureScreen
-            file={file}
-            previewUrl={previewUrl}
-            selectingImage={selectingImage}
-            imageError={imageError}
-            config={config}
-            onChoose={chooseFile}
-            onPickNative={pickNativeImage}
-            nativePlatform={Capacitor.isNativePlatform()}
-            onAnalyze={analyze}
-            onJsonImport={() => navigate("json-import")}
-            onManual={startManual}
-          />
+        {screen === "capture" && (capture.pending === "analyze"
+          ? <ExtractingScreen previewUrl={capture.photo?.previewUrl ?? null} onCancel={capture.cancel} />
+          : <CaptureScreen capture={capture} onJsonImport={() => navigate("json-import")} />
         )}
-        {screen === "json-import" && (
-          <JsonImportScreen
-            file={file}
-            previewUrl={previewUrl}
-            selectingImage={selectingImage}
-            imageError={imageError}
-            onChoose={chooseFile}
-            onPickNative={pickNativeImage}
-            nativePlatform={Capacitor.isNativePlatform()}
-            onBack={() => navigate("capture")}
-            onImport={importFromChatGpt}
-          />
-        )}
-        {screen === "extracting" && <ExtractingScreen previewUrl={previewUrl} />}
+        {screen === "json-import" && <JsonImportScreen capture={capture} onBack={() => navigate("capture")} />}
         {screen === "review" && (
           <ReviewScreen
             key={`${editingReceipt?.id ?? "new"}:${focusedItemId ?? "first"}`}
             draft={draft}
-            imageUrl={previewUrl}
+            imageUrl={attachment?.imageUrl ?? null}
             onChange={(next) => { if (!saving) { setDraft(next); setClientMutationId(createUuid()); } }}
             onNext={() => navigate("save")}
             onSaveDraft={() => persist("draft")}
@@ -368,7 +226,7 @@ export default function App() {
         {screen === "save" && (
           <SaveScreen
             draft={draft}
-            imageUrl={previewUrl}
+            imageUrl={attachment?.imageUrl ?? null}
             onBack={() => navigate("review")}
             onSave={persist}
             saving={saving}
@@ -407,31 +265,13 @@ function NoticeBanner({ notice, onClose }: { notice: Exclude<Notice, null>; onCl
   );
 }
 
-function CaptureScreen({
-  file,
-  previewUrl,
-  selectingImage,
-  imageError,
-  config,
-  onChoose,
-  onPickNative,
-  nativePlatform,
-  onAnalyze,
-  onJsonImport,
-  onManual
-}: {
-  file: File | null;
-  previewUrl: string | null;
-  selectingImage: boolean;
-  imageError: string | null;
-  config: AppConfig | null;
-  onChoose: (file: File | null) => void;
-  onPickNative: (source: "camera" | "gallery") => void;
-  nativePlatform: boolean;
-  onAnalyze: () => void;
-  onJsonImport: () => void;
-  onManual: () => void;
-}) {
+type Capture = ReturnType<typeof useReceiptCapture>;
+
+function CaptureScreen({ capture, onJsonImport }: { capture: Capture; onJsonImport: () => void }) {
+  const { photo, config, error: imageError, select } = capture;
+  const nativePlatform = Capacitor.isNativePlatform();
+  const selectingImage = capture.pending === "select";
+  const external = config?.extractionMode === "external";
   const cameraRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
   return (
@@ -441,14 +281,14 @@ function CaptureScreen({
       <p className="lead">Fotografiere deinen Kassenbon. Du kontrollierst jeden erkannten Wert, bevor etwas gespeichert wird.</p>
 
       {!nativePlatform && <>
-        <input ref={cameraRef} className="visually-hidden" type="file" accept="image/*" capture="environment" onChange={(event) => onChoose(event.target.files?.[0] ?? null)} />
-        <input ref={galleryRef} className="visually-hidden" type="file" accept="image/*" onChange={(event) => onChoose(event.target.files?.[0] ?? null)} />
+        <input ref={cameraRef} className="visually-hidden" type="file" accept="image/*" capture="environment" onChange={(event) => select(event.target.files?.[0] ?? null)} />
+        <input ref={galleryRef} className="visually-hidden" type="file" accept="image/*" onChange={(event) => select(event.target.files?.[0] ?? null)} />
       </>}
 
-      {previewUrl ? (
+      {photo ? (
         <div className="capture-preview">
-          <img src={previewUrl} alt="Vorschau des ausgewählten Kassenbons" />
-          <div className="preview-meta"><CheckIcon /><span><strong>{file?.name}</strong><small>{config?.extractionMode === "manual" ? "Bereit zur Erfassung" : "Bereit zur Analyse"}</small></span></div>
+          <img src={photo.previewUrl} alt="Vorschau des ausgewählten Kassenbons" />
+          <div className="preview-meta"><CheckIcon /><span><strong>{photo.file.name}</strong><small>{external ? "Bereit zur Analyse" : "Bild ausgewählt"}</small></span></div>
         </div>
       ) : (
         <div className="scan-illustration" aria-hidden="true">
@@ -457,45 +297,43 @@ function CaptureScreen({
       )}
 
       <div className="capture-actions">
-        <button className="button primary large" disabled={selectingImage} onClick={() => nativePlatform ? onPickNative("camera") : cameraRef.current?.click()}><CameraIcon /> Foto aufnehmen</button>
-        <button className="button secondary large" disabled={selectingImage} onClick={() => nativePlatform ? onPickNative("gallery") : galleryRef.current?.click()}><ImageIcon /> Bild aus Galerie wählen</button>
+        <button className="button primary large" disabled={selectingImage} onClick={() => nativePlatform ? select("camera") : cameraRef.current?.click()}><CameraIcon /> Foto aufnehmen</button>
+        <button className="button secondary large" disabled={selectingImage} onClick={() => nativePlatform ? select("gallery") : galleryRef.current?.click()}><ImageIcon /> Bild aus Galerie wählen</button>
       </div>
       {selectingImage && <p role="status">Bonbild wird lokal übernommen …</p>}
       {imageError && <div className="import-error" role="alert"><AlertIcon /><span>{imageError}</span></div>}
 
-      {previewUrl && (
+      {photo && (
         <div className="consent-card">
           <div><ShieldIcon /></div>
-          <p><strong>{config?.extractionMode === "manual" ? "Vor dem Erfassen" : "Vor dem Analysieren"}</strong><span>{config?.disclosure ?? "Konfiguration wird geladen …"}</span></p>
-          <button className="button primary" disabled={selectingImage} onClick={onAnalyze}>{config?.extractionMode === "manual" ? "Bild übernehmen" : "Bon jetzt analysieren"} <ArrowIcon /></button>
+          <p><strong>{external ? "Analyse mit " + config.recipient : "Vor dem Erfassen"}</strong>
+            <span>{config?.disclosure ?? (config === undefined ? "Konfiguration wird geladen …" : "Analyse nicht verfügbar. Du kannst den Bon manuell erfassen oder JSON importieren.")}</span>
+            {external && <span>Ein zweiter Versuch kann zusätzliche Kosten verursachen.</span>}
+          </p>
+          {config && <button className="button primary" disabled={selectingImage} onClick={capture.analyze}>
+            {external ? "Mit " + config.recipient + " analysieren" : "Bild übernehmen"} <ArrowIcon />
+          </button>}
         </div>
       )}
-
+      {photo?.attachment && config?.extractionMode !== "manual" &&
+        <button className="button secondary" disabled={selectingImage} onClick={() => capture.manual(true)}>Mit Bild manuell erfassen</button>}
       <button className="button chatgpt-import-button" disabled={selectingImage} onClick={onJsonImport}><CodeIcon /> ChatGPT-JSON importieren</button>
-      <button className="text-button" onClick={onManual}>Ohne Bild manuell erfassen</button>
-      <p className="privacy-note"><LockIcon /> Erst nach „Bon jetzt analysieren“ wird ein Bild verarbeitet.</p>
+      <button className="text-button" disabled={selectingImage} onClick={() => capture.manual(false)}>Ohne Bild manuell erfassen</button>
+      <p className="privacy-note"><LockIcon /> Du entscheidest, ob eine KI das Bild analysiert.</p>
     </section>
   );
 }
 
-function JsonImportScreen({ file, previewUrl, selectingImage, imageError, onChoose, onPickNative, nativePlatform, onBack, onImport }: {
-  file: File | null;
-  previewUrl: string | null;
-  selectingImage: boolean;
-  imageError: string | null;
-  onChoose: (file: File | null) => void;
-  onPickNative: (source: "camera" | "gallery") => void;
-  nativePlatform: boolean;
-  onBack: () => void;
-  onImport: (content: string) => Promise<void>;
-}) {
+function JsonImportScreen({ capture, onBack }: { capture: Capture; onBack: () => void }) {
+  const { photo, select, error } = capture;
+  const nativePlatform = Capacitor.isNativePlatform();
+  const selectingImage = capture.pending === "select";
+  const submitting = capture.pending === "import";
   const imageRef = useRef<HTMLInputElement>(null);
   const promptDetailsRef = useRef<HTMLDetailsElement>(null);
   const promptTextRef = useRef<HTMLTextAreaElement>(null);
   const [content, setContent] = useState("");
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   async function copyPrompt() {
     if (await copyText(chatGptReceiptPrompt)) {
@@ -509,18 +347,6 @@ function JsonImportScreen({ file, previewUrl, selectingImage, imageError, onChoo
       promptTextRef.current?.focus();
       promptTextRef.current?.select();
     });
-  }
-
-  async function submit() {
-    setSubmitting(true);
-    setError(null);
-    try {
-      await onImport(content);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Das JSON konnte nicht importiert werden.");
-    } finally {
-      setSubmitting(false);
-    }
   }
 
   return (
@@ -548,10 +374,9 @@ function JsonImportScreen({ file, previewUrl, selectingImage, imageError, onChoo
 
       <section className="import-step-card">
         <div className="import-step-heading"><span>2</span><div><h2>Originalbon lokal ablegen</h2><p>Optional, aber empfohlen. Das Bild wird von Itemly nicht an ChatGPT gesendet.</p></div></div>
-        {!nativePlatform && <input ref={imageRef} className="visually-hidden" type="file" accept="image/*" onChange={(event) => onChoose(event.target.files?.[0] ?? null)} />}
-        {previewUrl && <div className="import-image-preview"><img src={previewUrl} alt="Vorschau des Originalbons" /><span>{file?.name ?? "Originalbon ausgewählt"}</span></div>}
-        <button className="button ghost" disabled={selectingImage} onClick={() => nativePlatform ? onPickNative("gallery") : imageRef.current?.click()}><ImageIcon /> {selectingImage ? "Bonbild wird übernommen …" : file ? "Anderes Bild wählen" : "Bonbild auswählen"}</button>
-        {imageError && <div className="import-error" role="alert"><AlertIcon /><span>{imageError} Du kannst das JSON auch ohne Bild importieren.</span></div>}
+        {!nativePlatform && <input ref={imageRef} className="visually-hidden" type="file" accept="image/*" onChange={(event) => select(event.target.files?.[0] ?? null)} />}
+        {photo && <div className="import-image-preview"><img src={photo.previewUrl} alt="Vorschau des Originalbons" /><span>{photo.file.name ?? "Originalbon ausgewählt"}</span></div>}
+        <button className="button ghost" disabled={selectingImage} onClick={() => nativePlatform ? select("gallery") : imageRef.current?.click()}><ImageIcon /> {selectingImage ? "Bonbild wird übernommen …" : photo ? "Anderes Bild wählen" : "Bonbild auswählen"}</button>
       </section>
 
       <section className="import-step-card">
@@ -561,13 +386,16 @@ function JsonImportScreen({ file, previewUrl, selectingImage, imageError, onChoo
           <textarea
             rows={14}
             value={content}
-            onChange={(event) => setContent(event.target.value)}
+            onChange={(event) => {
+              if (submitting) capture.cancel();
+              setContent(event.target.value);
+            }}
             placeholder={'{\n  "merchantName": "…",\n  "currency": "EUR",\n  "items": []\n}'}
             spellCheck={false}
           />
         </label>
         {error && <div className="import-error" role="alert"><AlertIcon /><span>{error}</span></div>}
-        <button className="button primary large" disabled={submitting || selectingImage || content.trim().length === 0} onClick={submit}>
+        <button className="button primary large" disabled={submitting || selectingImage || content.trim().length === 0} onClick={() => capture.importJson(content)}>
           {submitting ? "JSON wird geprüft …" : "JSON prüfen und übernehmen"} {!submitting && <ArrowIcon />}
         </button>
       </section>
@@ -577,7 +405,7 @@ function JsonImportScreen({ file, previewUrl, selectingImage, imageError, onChoo
   );
 }
 
-function ExtractingScreen({ previewUrl }: { previewUrl: string | null }) {
+function ExtractingScreen({ previewUrl, onCancel }: { previewUrl: string | null; onCancel: () => void }) {
   return (
     <section className="page narrow extraction-screen">
       <div className="eyebrow">Analyse</div>
@@ -588,6 +416,7 @@ function ExtractingScreen({ previewUrl }: { previewUrl: string | null }) {
         <div className="scan-line" />
       </div>
       <div className="analysis-status"><span className="spinner" /><strong>Bild wird ausgewertet …</strong></div>
+      <button className="button secondary" onClick={onCancel}>Analyse abbrechen</button>
     </section>
   );
 }

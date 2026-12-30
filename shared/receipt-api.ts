@@ -6,6 +6,7 @@ export type ReceiptValidationState = "incomplete" | "discrepancy" | "balanced";
 export interface AppConfig {
   extractionMode: "manual" | "external";
   provider: string;
+  recipient?: string;
   model: string | null;
   disclosure: string;
 }
