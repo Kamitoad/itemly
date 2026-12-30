@@ -1,4 +1,4 @@
-import { exactDecimalPattern, type ReceiptDraft, type ReceiptItem } from "./receipt.js";
+import { exactDecimalPattern, type Provenance, type ReceiptDraft, type ReceiptItem } from "./receipt.js";
 
 export function setTaxTreatment(draft: ReceiptDraft, taxTreatment: NonNullable<ReceiptDraft["taxTreatment"]>): ReceiptDraft {
   const fieldSources = { ...draft.fieldSources };
@@ -27,12 +27,15 @@ export function normalizeAmountPath(path: string): string {
   return key ? prefix + key : path;
 }
 
+function isAmountWarning(source: Provenance | undefined) {
+  return source === "uncertain" || source === "not_visible";
+}
+
 // Use the same key for the summary and the field, without rewriting stored paths.
 export function reviewWarnings(draft: ReceiptDraft): Set<string> {
   const warnings = new Set(draft.uncertaintyFields);
   function include(paths: string[], local = false) {
-    const uncertain = paths.some((path) => warnings.has(path)
-      || draft.fieldSources[path] === "uncertain" || draft.fieldSources[path] === "not_visible");
+    const uncertain = paths.some((path) => warnings.has(path) || isAmountWarning(draft.fieldSources[path]));
     if (!local && !uncertain) return;
     for (const alias of paths.slice(1)) warnings.delete(alias);
     warnings.add(paths[0]);
@@ -81,13 +84,21 @@ export function updateReceiptItem(draft: ReceiptDraft, item: ReceiptItem, edit?:
   const items = [...draft.items];
   const previous = draft.items[index];
   const changedPrices = itemAmounts.filter((key) =>
-    item[key] !== null && (edit?.key === key ? !edit.preview : item[key] !== previous[key]));
+    edit?.key === key ? !edit.preview : item[key] !== null && item[key] !== previous[key]);
   const next = { ...draft, items, fieldSources: { ...draft.fieldSources } };
   for (const key of changedPrices) {
     const paths = itemFieldPaths(index, key);
-    resolvePaths(next, paths);
+    if (item[key] === null) {
+      // Clearing a value is a manual edit, but it cannot resolve a warning.
+      for (const path of paths) {
+        const source = next.fieldSources[path];
+        if (source && !isAmountWarning(source)) next.fieldSources[path] = "user_entered";
+      }
+    } else {
+      resolvePaths(next, paths);
+      item = { ...item, uncertainties: item.uncertainties.filter((name) => name !== key) };
+    }
     if (!paths.some((path) => Object.hasOwn(next.fieldSources, path))) next.fieldSources[paths[0]] = "user_entered";
-    item = { ...item, uncertainties: item.uncertainties.filter((name) => name !== key) };
   }
   items[index] = item;
   if (previous.quantity === item.quantity && previous.packageSize === item.packageSize) return next;

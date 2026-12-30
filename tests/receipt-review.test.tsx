@@ -530,9 +530,40 @@ describe("rendered receipt review", () => {
     expect(draft).toEqual(original);
   });
 
+  it.each(["clear", "backspace"])("records cleared prices as user edits via %s without rewriting the import", async (method) => {
+    const draft = exampleDraft();
+    draft.fieldSources["items[0].unitPriceMinor"] = "extracted";
+    draft.fieldSources["/items/0/unitPriceMinor"] = "extracted";
+    const original = structuredClone(draft);
+    const { user, extractionId } = await openImportedReview(draft);
+    for (const label of ["Stückpreis", "Positionssumme"]) {
+      const input = money(label);
+      if (method === "clear") await user.clear(input);
+      else {
+        await user.click(input);
+        await user.keyboard("{End}{Backspace>4/}");
+      }
+      expect(input.value).toBe("");
+    }
+    await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
+    expect(api.saveReceipt).toHaveBeenCalledOnce();
+    expect(vi.mocked(api.saveReceipt).mock.calls[0][0]).toMatchObject({
+      extractionId, status: "draft", draft: {
+        totalMinor: 129, items: [{ id: original.items[0].id, unitPriceMinor: null, lineTotalMinor: null, source: "user_entered" }],
+        fieldSources: { totalMinor: "extracted", "items[0].unitPriceMinor": "user_entered",
+          "/items/0/unitPriceMinor": "user_entered", "items[0].lineTotalMinor": "user_entered" }
+      }
+    });
+    expect(draft).toEqual(original);
+  });
+
   it("keeps the warning when a partial correction is deliberately cleared", async () => {
     const draft = exampleDraft();
     draft.fieldSources["items[0].unitPriceMinor"] = "uncertain";
+    draft.fieldSources["/items/0/unitPriceMinor"] = "extracted";
+    draft.fieldSources["items.0.unitPriceMinor"] = "not_visible";
+    draft.items[0].uncertainties = ["unitPriceMinor"];
+    draft.uncertaintyFields = ["items[0].unitPriceMinor"];
     const { user } = await openImportedReview(draft);
     const price = money("Stückpreis");
     await replace(user, price, "1,2");
@@ -541,7 +572,10 @@ describe("rendered receipt review", () => {
     await user.click(screen.getByRole("button", { name: "Fertig" }));
     await user.click(screen.getByRole("button", { name: "Als Entwurf" }));
     expect(vi.mocked(api.saveReceipt).mock.calls[0][0]).toMatchObject({ status: "draft", draft: {
-      items: [{ unitPriceMinor: null, lineTotalMinor: 129 }], fieldSources: { "items[0].unitPriceMinor": "uncertain" }
+      items: [{ unitPriceMinor: null, lineTotalMinor: 129, uncertainties: ["unitPriceMinor"] }],
+      uncertaintyFields: ["items[0].unitPriceMinor"],
+      fieldSources: { "items[0].unitPriceMinor": "uncertain", "/items/0/unitPriceMinor": "user_entered",
+        "items.0.unitPriceMinor": "not_visible" }
     } });
   });
 

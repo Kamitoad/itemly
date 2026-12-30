@@ -50,16 +50,17 @@ export function useMoneyInput(value: number | null, onChange: MoneyChange, uncer
       onFocus: () => setState((current) => ({ ...current, editing: true })),
       onBlur: () => {
         const amount = parseMoneyInput(state.text);
-        if (pending.current && amount != null) onChange(amount, false);
+        if (pending.current && amount !== undefined) onChange(amount, false);
         pending.current = false;
         setState((current) => finishMoneyInput(current));
       },
       onChange: (event: ChangeEvent<HTMLInputElement>) => {
         const text = event.target.value;
         setState({ text, editing: true });
-        // Never keep a previous valid price hidden behind invalid visible text.
+        // Invalid text blanks the live amount but is never a deliberate clear.
+        const amount = parseMoneyInput(text);
         pending.current = uncertain;
-        onChange(parseMoneyInput(text) ?? null, uncertain);
+        onChange(amount ?? null, uncertain || amount === undefined);
       }
     }
   };
