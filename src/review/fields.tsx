@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { formatMoney, normalizeDecimal } from "../../shared/receipt.js";
 import { UNKNOWN_CURRENCY } from "../../shared/currency.js";
-import { useMoneyInput } from "../money-input.js";
+import { useMoneyInput, type MoneyChange } from "../money-input.js";
 
 export function Field({ label, value, onChange, placeholder, type = "text", wide = false }: {
   label: string;
@@ -62,8 +62,8 @@ export function DecimalField({ label, value, uncertain, onChange }: {
 
 type MoneyProps = { label: string; value: number | null; currency: string; uncertain?: boolean };
 
-export function MoneyField({ label, value, currency, uncertain, onChange }: MoneyProps & { onChange: (value: number | null) => void }) {
-  const { inputProps, error } = useMoneyInput(value, onChange);
+export function MoneyField({ label, value, currency, uncertain, onChange }: MoneyProps & { onChange: MoneyChange }) {
+  const { inputProps, error } = useMoneyInput(value, onChange, uncertain);
   const hintId = useId();
   return <label className="field money-field">
     <span>{label}</span>
@@ -73,7 +73,7 @@ export function MoneyField({ label, value, currency, uncertain, onChange }: Mone
   </label>;
 }
 
-export function SummaryMoney({ label, value, currency, uncertain, onChange, readOnly = false, emphasized = false }: MoneyProps & { onChange?: (value: number | null) => void; readOnly?: boolean; emphasized?: boolean }) {
+export function SummaryMoney({ label, value, currency, uncertain, onChange, readOnly = false, emphasized = false }: MoneyProps & { onChange?: MoneyChange; readOnly?: boolean; emphasized?: boolean }) {
   return <div className={emphasized ? "emphasized" : ""}>
     <span>{label}</span>
     {readOnly
@@ -82,8 +82,8 @@ export function SummaryMoney({ label, value, currency, uncertain, onChange, read
   </div>;
 }
 
-function MoneyInline({ label, value, currency, uncertain, onChange }: MoneyProps & { onChange: (value: number | null) => void }) {
-  const { inputProps, error } = useMoneyInput(value, onChange);
+function MoneyInline({ label, value, currency, uncertain, onChange }: MoneyProps & { onChange: MoneyChange }) {
+  const { inputProps, error } = useMoneyInput(value, onChange, uncertain);
   const hintId = useId();
   return <div className="money-inline-field">
     <label className="money-inline"><input {...inputProps} aria-label={label} aria-describedby={uncertain ? hintId : undefined} placeholder="—" /><b>{currency === UNKNOWN_CURRENCY ? "—" : currency}</b></label>

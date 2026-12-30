@@ -46,27 +46,23 @@ export default function ReviewScreen({
   const { taxAmountNeedsReview, taxNeedsReview, discountNeedsReview, discountRowsMinor } = calculations;
   const { receiptDiscountMinor, taxTotalMinor, taxRowsMinor } = draft;
 
-  function canLeaveItem() {
-    const invalid = reviewRef.current?.querySelector<HTMLInputElement>("input[data-decimal-input]:invalid");
+  function inputsValid() {
+    const invalid = reviewRef.current?.querySelector<HTMLInputElement>(
+      "input[data-decimal-input]:invalid, input[data-money-input]:invalid"
+    );
     return !invalid || invalid.reportValidity();
   }
 
-  function proceed(action: () => void) {
-    if (!canLeaveItem()) return;
-    const inputs = reviewRef.current?.querySelectorAll<HTMLInputElement>("input[data-money-input]") ?? [];
-    for (const input of inputs) if (!input.reportValidity()) return;
-    action();
-  }
-
-  function field<K extends keyof ReceiptDraft>(key: K, value: ReceiptDraft[K]) {
+  function field<K extends keyof ReceiptDraft>(key: K, value: ReceiptDraft[K], preview = false) {
     if (key === "currency") return onChange(confirmCurrency(draft, value as string));
-    const next = editReceiptField(draft, key, value);
+    const next = editReceiptField(draft, key, value, preview);
     if (key === "receiptDiscountMinor") delete next.discountConfirmation;
     if (key === "taxTotalMinor") delete next.taxConfirmation;
     onChange(key === "taxTotalMinor" && !value ? setTaxTreatment(next, "unknown") : next);
   }
 
   function removeItem(id: string) {
+    if (!inputsValid()) return;
     const index = draft.items.findIndex((item) => item.id === id);
     if (index < 0) return;
     setRemoved({ item: draft.items[index], index, snapshot: draft });
@@ -83,7 +79,7 @@ export default function ReviewScreen({
   }
 
   function addItem() {
-    if (!canLeaveItem()) return;
+    if (!inputsValid()) return;
     const item = createEmptyItem(draft.items.length + 1);
     onChange({ ...draft, items: [...draft.items, item] });
     setExpandedId(item.id);
@@ -127,8 +123,8 @@ export default function ReviewScreen({
               warnings={warnings}
               currency={draft.currency}
               expanded={expandedId === item.id}
-              onToggle={() => { if (canLeaveItem()) setExpandedId(expandedId === item.id ? null : item.id); }}
-              onChange={(changed) => onChange(updateReceiptItem(draft, changed))}
+              onToggle={() => { if (inputsValid()) setExpandedId(expandedId === item.id ? null : item.id); }}
+              onChange={(changed, edit) => onChange(updateReceiptItem(draft, changed, edit))}
               onRemove={() => removeItem(item.id)}
             />
           ))}
@@ -149,14 +145,14 @@ export default function ReviewScreen({
         <div className="summary-heading"><div><span className="section-icon"><CalculatorIcon /></span><h2>Bonabgleich</h2></div><span className="balance-badge">{calculations.isBalanced ? <><CheckIcon /> Stimmt überein</> : <><AlertIcon /> Prüfung nötig</>}</span></div>
         <div className="summary-rows">
           <SummaryMoney label="Summe der Positionen" value={calculations.itemsTotalMinor} currency={draft.currency} readOnly />
-          <SummaryMoney label="Gedruckte Zwischensumme" value={draft.subtotalMinor} uncertain={warnings.has("subtotalMinor")} currency={draft.currency} onChange={(value) => field("subtotalMinor", value)} />
-          <SummaryMoney label="Rabatte auf den Gesamtbon" value={draft.receiptDiscountMinor} uncertain={warnings.has("receiptDiscountMinor")} currency={draft.currency} onChange={(value) => field("receiptDiscountMinor", value)} />
+          <SummaryMoney label="Gedruckte Zwischensumme" value={draft.subtotalMinor} uncertain={warnings.has("subtotalMinor")} currency={draft.currency} onChange={(value, preview) => field("subtotalMinor", value, preview)} />
+          <SummaryMoney label="Rabatte auf den Gesamtbon" value={draft.receiptDiscountMinor} uncertain={warnings.has("receiptDiscountMinor")} currency={draft.currency} onChange={(value, preview) => field("receiptDiscountMinor", value, preview)} />
           {(draft.receiptDiscountMinor === null || discountRowsUncertain) && discountRowsMinor !== null &&
             <SummaryMoney label="Rabatt aus Bonzeilen" value={discountRowsMinor} uncertain={discountRowsUncertain} currency={draft.currency} readOnly />}
           {draft.adjustments.map((row, index) => row.type !== "receipt_discount" &&
             <SummaryMoney key={row.id} label={adjustmentLabel(row)} value={row.amountMinor}
               uncertain={warnings.has(`adjustments[${index}].amountMinor`)} currency={draft.currency} readOnly />)}
-          <SummaryMoney label="Steuern" value={draft.taxTotalMinor} uncertain={warnings.has("taxTotalMinor")} currency={draft.currency} onChange={(value) => field("taxTotalMinor", value)} />
+          <SummaryMoney label="Steuern" value={draft.taxTotalMinor} uncertain={warnings.has("taxTotalMinor")} currency={draft.currency} onChange={(value, preview) => field("taxTotalMinor", value, preview)} />
         </div>
         {discountNeedsReview && receiptDiscountMinor !== null && discountRowsMinor !== null && (
           <div className="amount-review">
@@ -191,7 +187,7 @@ export default function ReviewScreen({
           </div>
         )}
         <div className="summary-rows">
-          <SummaryMoney label="Gedruckter Gesamtbetrag" value={draft.totalMinor} uncertain={warnings.has("totalMinor")} currency={draft.currency} onChange={(value) => field("totalMinor", value)} emphasized />
+          <SummaryMoney label="Gedruckter Gesamtbetrag" value={draft.totalMinor} uncertain={warnings.has("totalMinor")} currency={draft.currency} onChange={(value, preview) => field("totalMinor", value, preview)} emphasized />
           <SummaryMoney label="Aus Daten berechnet" value={calculations.calculatedTotalMinor} currency={draft.currency} readOnly emphasized />
         </div>
         {taxAmountNeedsReview || taxNeedsReview || discountNeedsReview ? (
@@ -209,8 +205,8 @@ export default function ReviewScreen({
       </section>
 
       <div className="sticky-actions">
-        <button className="button ghost" disabled={saving} onClick={() => proceed(onSaveDraft)}>Als Entwurf</button>
-        <button className="button primary" onClick={() => proceed(onNext)}>Weiter <ArrowIcon /></button>
+        <button className="button ghost" disabled={saving} onClick={() => inputsValid() && onSaveDraft()}>Als Entwurf</button>
+        <button className="button primary" onClick={() => inputsValid() && onNext()}>Weiter <ArrowIcon /></button>
       </div>
     </section>
   );

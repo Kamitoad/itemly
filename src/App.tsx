@@ -272,6 +272,13 @@ export default function App() {
     navigate("detail");
   }
 
+  function leaveForHistory() {
+    if (editingReceipt) return cancelEdit();
+    if ((screen === "review" || screen === "save") &&
+        !window.confirm("Ungespeicherten Bon verwerfen? Deine Eingaben gehen dabei verloren.")) return;
+    navigate("history");
+  }
+
   async function toggleDeleted(deleted: boolean) {
     if (!selectedReceipt) return;
     setSaving(true);
@@ -293,7 +300,7 @@ export default function App() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <button className="brand" onClick={() => editingReceipt ? cancelEdit() : navigate("history")} aria-label="Zur Übersicht" disabled={saving}>
+        <button className="brand" onClick={leaveForHistory} aria-label="Zur Übersicht" disabled={saving}>
           <span className="brand-mark"><ReceiptIcon /></span>
           <span><strong>Itemly</strong><small>Deine Einkäufe, klar erfasst.</small></span>
         </button>
@@ -308,7 +315,7 @@ export default function App() {
             <span className="theme-toggle-track"><span>{theme === "dark" ? <MoonIcon /> : <SunIcon />}</span></span>
             <small>{theme === "dark" ? "Dunkel" : "Hell"}</small>
           </button>
-          {screen !== "history" && <button className="history-link" disabled={saving} onClick={() => editingReceipt ? cancelEdit() : navigate("history")}><HistoryIcon /> Einkäufe</button>}
+          {screen !== "history" && <button className="history-link" disabled={saving} onClick={leaveForHistory}><HistoryIcon /> Einkäufe</button>}
         </div>
       </header>
 
@@ -595,6 +602,33 @@ function SaveScreen({ draft, imageUrl, onBack, onSave, saving, editing }: {
 }) {
   const calculations = calculateReceipt(draft);
   const currencyNeedsReview = needsCurrencyReview(draft);
+  const [showSaveWarning, setShowSaveWarning] = useState(false);
+  const warningDialog = useRef<HTMLDialogElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!showSaveWarning) return;
+    const dialog = warningDialog.current;
+    const trigger = saveButton.current;
+    if (!dialog) return;
+    dialog.showModal();
+    return () => {
+      if (dialog.open) dialog.close();
+      if (trigger?.isConnected) trigger.focus();
+    };
+  }, [showSaveWarning]);
+
+  const reviewReason = [
+    calculations.taxAmountNeedsReview && "Bitte prüfe die abweichenden Steuerbeträge.",
+    calculations.taxNeedsReview && "Bitte kläre, ob die Steuer enthalten ist.",
+    calculations.discountNeedsReview && "Bitte prüfe den Bonrabatt."
+  ].filter(Boolean).join(" ");
+  const incomplete = !calculations.positionCount || calculations.missingPriceCount > 0;
+
+  function requestSave() {
+    if (calculations.isBalanced && !currencyNeedsReview) onSave("confirmed");
+    else setShowSaveWarning(true);
+  }
+
   return (
     <section className="page narrow save-page">
       <div className="eyebrow">Letzte Kontrolle</div>
@@ -606,21 +640,34 @@ function SaveScreen({ draft, imageUrl, onBack, onSave, saving, editing }: {
         <div className="final-total"><span>Gesamtbetrag</span><strong>{formatMoney(draft.totalMinor, draft.currency)}</strong></div>
         <StatusPill calculations={calculations} uncertaintyCount={reviewWarnings(draft).size} currencyNeedsReview={currencyNeedsReview} compact />
       </div>
-      {(calculations.taxAmountNeedsReview || calculations.taxNeedsReview || calculations.discountNeedsReview)
-        ? <div className="save-warning"><AlertIcon /><p><strong>Bonabgleich offen</strong><span>
-          {calculations.taxAmountNeedsReview && "Bitte prüfe die abweichenden Steuerbeträge. "}
-          {calculations.taxNeedsReview && "Bitte kläre, ob die Steuer enthalten ist. "}
-          {calculations.discountNeedsReview && "Bitte prüfe den Bonrabatt. "}
-          Du kannst den Bon als Entwurf speichern.
-        </span></p></div>
-        : !calculations.isBalanced && <div className="save-warning"><AlertIcon /><p><strong>Noch nicht ausgeglichen</strong><span>Du kannst diesen Einkauf als Entwurf speichern und später ergänzen. Bestätigen ist erst bei übereinstimmenden Beträgen möglich.</span></p></div>}
+      {reviewReason
+        ? <div className="save-warning"><AlertIcon /><p><strong>Bonabgleich offen</strong><span>{reviewReason} Du kannst den Bon als Entwurf speichern.</span></p></div>
+        : !calculations.isBalanced && <div className="save-warning"><AlertIcon /><p><strong>Beträge prüfen</strong><span>Du kannst den Beleg trotzdem als Entwurf speichern. Deine Werte werden nicht angepasst.</span></p></div>}
       {currencyNeedsReview && <div className="save-warning"><AlertIcon /><p><strong>Währung prüfen</strong><span>Bitte wähle oder bestätige die Währung in der Prüfansicht. Als Entwurf kannst du den Bon bereits speichern.</span></p></div>}
       <div className="save-facts"><span><DatabaseIcon /> SQLite-Datensatz</span><span><ImageIcon /> Originalbild</span><span><DownloadIcon /> Portable JSON-Exporte</span></div>
       <div className="save-buttons">
         <button className="button ghost" onClick={onBack} disabled={saving}>Zurück zur Prüfung</button>
         {(editing || !calculations.isBalanced || currencyNeedsReview) && <button className="button secondary" onClick={() => onSave("draft")} disabled={saving}>{saving ? "Speichert …" : "Als Entwurf speichern"}</button>}
-        <button className="button primary large" onClick={() => onSave("confirmed")} disabled={saving || !calculations.isBalanced || currencyNeedsReview}>{saving ? "Speichert …" : editing ? "Änderungen speichern" : "Einkauf speichern"} {!saving && <CheckIcon />}</button>
+        <button ref={saveButton} className="button primary large" onClick={requestSave} disabled={saving}>{saving ? "Speichert …" : editing ? "Änderungen speichern" : "Einkauf speichern"} {!saving && <CheckIcon />}</button>
       </div>
+      {showSaveWarning && <dialog ref={warningDialog} className="save-warning-dialog" aria-labelledby="save-warning-title" aria-describedby="save-warning-description" onCancel={(event) => { event.preventDefault(); setShowSaveWarning(false); }} onClose={() => setShowSaveWarning(false)}>
+        <h2 id="save-warning-title">Beleg mit Prüfbedarf speichern?</h2>
+        <p id="save-warning-description">Der Beleg wird als Entwurf gespeichert. Deine eingegebenen Preise und die gedruckten Werte bleiben erhalten. Du kannst ihn später weiter prüfen.</p>
+        {reviewReason && <p>{reviewReason}</p>}
+        {!calculations.isBalanced && <dl className="save-warning-totals">
+          <div><dt>Gedruckter Gesamtbetrag</dt><dd>{formatMoney(draft.totalMinor, draft.currency)}</dd></div>
+          <div><dt>Aus deinen Angaben berechnet</dt><dd>{formatMoney(calculations.calculatedTotalMinor, draft.currency)}</dd></div>
+          {incomplete || calculations.differenceMinor === null
+            ? <div><dt>Status</dt><dd>{reviewReason ? "Bonabgleich offen" : "Angaben unvollständig"}</dd></div>
+            : <div><dt>Differenz</dt><dd>{formatMoney(calculations.differenceMinor, draft.currency)}</dd></div>}
+        </dl>}
+        {currencyNeedsReview && <p>Die Währung muss noch ausgewählt oder bestätigt werden.</p>}
+        {editing && <p>Die Änderungen werden im bestehenden Beleg gespeichert. Sein Status wird auf „Entwurf“ gesetzt.</p>}
+        <div className="save-warning-actions">
+          <button autoFocus className="button secondary" disabled={saving} onClick={() => { setShowSaveWarning(false); onBack(); }}>Zurück zur Prüfung</button>
+          <button className="button primary" disabled={saving} onClick={() => { setShowSaveWarning(false); onSave("draft"); }}>Trotzdem als Entwurf speichern</button>
+        </div>
+      </dialog>}
     </section>
   );
 }

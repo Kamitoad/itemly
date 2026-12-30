@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { StrictMode } from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { calculateReceipt, createEmptyDraft, createEmptyItem, createUuid, type ExtractionResponse } from "../shared/receipt.js";
+import "./dialog.js";
 import App from "../src/App.js";
 import { classifyScan, readScanResponse } from "../shared/automatic-scan.js";
 import * as api from "../src/api.js";
@@ -160,9 +161,13 @@ describe("receipt capture ownership", () => {
     expect(screen.getByRole("button", { name: /Item a.*Unsichere Erkennung/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Als geprüft markieren" })).toBeTruthy();
     await click("Weiter");
-    expect((screen.getByRole("button", { name: /Einkauf speichern/ }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByRole("button", { name: "Als Entwurf speichern" })).toBeTruthy();
-    await click("Zurück zur Prüfung");
+    await click("Einkauf speichern");
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText(/Währung muss noch/)).toBeTruthy();
+    expect(dialog.getByRole("button", { name: "Trotzdem als Entwurf speichern" })).toBeTruthy();
+    expectNoWrite();
+    fireEvent.click(dialog.getByRole("button", { name: "Zurück zur Prüfung" }));
+    expectNoWrite();
     fireEvent.change(screen.getByLabelText(/Währung/), { target: { value: "CHF" } });
     await click("Weiter");
     expect((screen.getByRole("button", { name: /Einkauf speichern/ }) as HTMLButtonElement).disabled).toBe(false);
