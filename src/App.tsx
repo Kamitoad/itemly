@@ -272,6 +272,13 @@ export default function App() {
     navigate("detail");
   }
 
+  function leaveForHistory() {
+    if (editingReceipt) return cancelEdit();
+    if ((screen === "review" || screen === "save") &&
+        !window.confirm("Ungespeicherten Bon verwerfen? Deine Eingaben gehen dabei verloren.")) return;
+    navigate("history");
+  }
+
   async function toggleDeleted(deleted: boolean) {
     if (!selectedReceipt) return;
     setSaving(true);
@@ -293,7 +300,7 @@ export default function App() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <button className="brand" onClick={() => editingReceipt ? cancelEdit() : navigate("history")} aria-label="Zur Übersicht" disabled={saving}>
+        <button className="brand" onClick={leaveForHistory} aria-label="Zur Übersicht" disabled={saving}>
           <span className="brand-mark"><ReceiptIcon /></span>
           <span><strong>Itemly</strong><small>Deine Einkäufe, klar erfasst.</small></span>
         </button>
@@ -308,7 +315,7 @@ export default function App() {
             <span className="theme-toggle-track"><span>{theme === "dark" ? <MoonIcon /> : <SunIcon />}</span></span>
             <small>{theme === "dark" ? "Dunkel" : "Hell"}</small>
           </button>
-          {screen !== "history" && <button className="history-link" disabled={saving} onClick={() => editingReceipt ? cancelEdit() : navigate("history")}><HistoryIcon /> Einkäufe</button>}
+          {screen !== "history" && <button className="history-link" disabled={saving} onClick={leaveForHistory}><HistoryIcon /> Einkäufe</button>}
         </div>
       </header>
 

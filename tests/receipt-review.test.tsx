@@ -579,8 +579,44 @@ describe("rendered receipt review", () => {
     } });
   });
 
+  it("requires confirmation to discard an invalid imported price from either history shortcut", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const { user } = await openImportedReview();
+    const price = money("Stückpreis");
+    await replace(user, price, "1,499");
+    for (const name of ["Einkäufe", "Zur Übersicht"]) {
+      await user.click(screen.getByRole("button", { name }));
+      expect(money("Stückpreis")).toBe(price);
+      expect(price.value).toBe("1,499");
+      expect(price.validity.customError).toBe(true);
+    }
+    expect(confirm).toHaveBeenCalledTimes(2);
+    confirm.mockReturnValue(true);
+    await user.click(screen.getByRole("button", { name: "Einkäufe" }));
+    expect(await screen.findByRole("heading", { name: "Deine Bons" })).toBeTruthy();
+    expect(api.saveReceipt).not.toHaveBeenCalled();
+    expect(api.updateReceipt).not.toHaveBeenCalled();
+  });
+
+  it("retains the correction and extraction after declining to discard the save preview", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const { user, extractionId } = await openImportedReview();
+    await replace(user, money("Stückpreis"), "1,32");
+    await user.click(screen.getByRole("button", { name: "Weiter" }));
+    await user.click(screen.getByRole("button", { name: "Zur Übersicht" }));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(api.saveReceipt).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Einkauf speichern" }));
+    expect(api.saveReceipt).toHaveBeenCalledOnce();
+    expect(vi.mocked(api.saveReceipt).mock.calls[0][0]).toMatchObject({
+      extractionId, status: "confirmed", draft: { totalMinor: 129, items: [{ unitPriceMinor: 132, lineTotalMinor: 129 }] }
+    });
+    await user.click(screen.getByRole("button", { name: "Einkäufe" }));
+    expect(confirm).toHaveBeenCalledOnce();
+  });
+
   it("blocks an invalid pasted line price on an existing receipt and allows explicit cancellation", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
     const receipt = stored(exampleDraft());
     const user = await openDetail(receipt);
     await user.click(screen.getByRole("button", { name: "Beleg bearbeiten" }));
@@ -588,6 +624,9 @@ describe("rendered receipt review", () => {
     await user.clear(line);
     await user.paste("1,299");
     await user.click(screen.getByRole("button", { name: "Fertig" }));
+    expect(money("Positionssumme").value).toBe("1,299");
+    await user.click(screen.getByRole("button", { name: "Zur Übersicht" }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Bearbeitung abbrechen"));
     expect(money("Positionssumme").value).toBe("1,299");
     await user.click(screen.getByRole("button", { name: "Bearbeitung abbrechen" }));
     await user.click(screen.getByRole("button", { name: "Beleg bearbeiten" }));
