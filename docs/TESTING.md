@@ -29,6 +29,20 @@ Run `pnpm exec vitest run tests/receipt-capture.test.tsx tests/native-capture.te
 
 Use synthetic images and a local stub for browser checks. Physical Android Back and the full offline photo-to-save fixture remain separate checks under #31 and #42.
 
+## Offline receipt scan (#42)
+
+Run `pnpm exec vitest run tests/offline-scan.test.tsx` from the repository root. The suite renders the German app in Strict Mode with jsdom and uses the native receipt adapter over in-memory SQLite. The picker returns one of the two synthetic PNGs in `tests/fixtures/`. Capacitor storage plugins are simulated. The tests reject fetch and XHR traffic and count simulated attempts separately from receipt rows.
+
+| #16 | Input and expected observation |
+| --- | --- |
+| S1 | Select a photo, reconnect and decline. Manual entry keeps the image with zero attempts. Pasted JSON still works after a budget denial. |
+| S2, S7 | Approve the EUR 3.99 image twice rapidly. Verify one attempt, TEE (1.000 Stk, 149 cents), BIRNEN (0.625 kg, 250 cents) and no automatic save. Confirm EUR and save. Replay the same mutation and compare the reopened ID, values, image bytes and original extraction. |
+| S3, S4 | Malformed or schema-invalid output can consume one authorized retry on the same image. Two invalid outputs stop even with a third reply queued. Check the manual fallback and the retained image. |
+| S5 | The EUR 4.00 image has identical lines. After one attempt keep the one-cent difference. Explicitly save a draft or correct the first line and confirm. Compare the backup against the unedited input. An unsupported currency remains reviewable. |
+| S6, S7 | Exercise refusals, unreadable images, credentials, timeout, transport and provider errors, cancellation, denied retries and competing scans. Settle the cancelled scan both ways while editing a saved purchase. Check its ID, attachment, revision and evidence. |
+
+The test-only client in `tests/offline-client.ts` scripts provider outputs and runs the shared #53 classifier. It simulates one budget period per instance and reserves one abstract unit before each attempt. These units do not represent prices. This demonstrates the #16 scenarios offline. Server authorization, durable limits and usage records belong to #44 and #56. Physical camera, restart and live accuracy remain separate device checks under #48.
+
 ## Maintenance verification — October 8, 2026
 
 ### Starting state
