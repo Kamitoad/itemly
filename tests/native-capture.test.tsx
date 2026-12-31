@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-import { webcrypto } from "node:crypto";
+import { click } from "./native-capture-setup.js";
 import { StrictMode } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import { state } from "./native-storage.js";
-import "./dialog.js";
 import { classifyScan } from "../shared/automatic-scan.js";
 import { createUuid } from "../shared/receipt.js";
 import App from "../src/App.js";
@@ -12,33 +11,9 @@ import * as nativeApi from "../src/native/api.js";
 import { selectNativeImage } from "../src/native/image-picker.js";
 import type { AnalysisClient } from "../src/useReceiptCapture.js";
 
-vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => true } }));
-vi.mock("../src/native/image-picker.js", () => ({ selectNativeImage: vi.fn() }));
-vi.mock("../src/BackupPanel.js", () => ({ default: () => null }));
-
-beforeEach(() => {
-  localStorage.clear();
-  vi.stubGlobal("crypto", webcrypto);
-  vi.stubGlobal("scrollTo", vi.fn());
-  vi.stubGlobal("URL", class extends URL {
-    static createObjectURL = vi.fn(() => "blob:prepared");
-    static revokeObjectURL = vi.fn();
-  });
-});
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-  vi.resetAllMocks();
-});
-
 function photo(name: string) {
   const bytes = new TextEncoder().encode(name);
   return { name, type: "image/jpeg", size: bytes.length, arrayBuffer: async () => bytes.buffer } as File;
-}
-
-async function click(name: string | RegExp) {
-  fireEvent.click(await screen.findByRole("button", { name }));
 }
 
 async function capture(client?: AnalysisClient) {
