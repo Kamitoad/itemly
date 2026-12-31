@@ -208,7 +208,9 @@ describe("receipt capture ownership", () => {
     });
     await click("Als Entwurf");
     const input = vi.mocked(api.saveReceipt).mock.calls[0][0];
-    expect(input).toMatchObject({ attachment: local.attachment, extractionId: result.extraction.id, status: "draft" });
+    expect(input).toMatchObject({ attachment: local.attachment, status: "draft" });
+    expect(input.extractionId).toEqual(expect.any(String));
+    expect(input.extractionId).not.toBe(result.extraction.id);
     expect(input.draft.merchantName).toBe("Corrected");
     expect(input.clientMutationId).not.toBe(next.scanId);
     expect(input).not.toHaveProperty("receiptId");

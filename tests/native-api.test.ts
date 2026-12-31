@@ -1,91 +1,12 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, vi } from "vitest";
+import { state, type TestRow } from "./native-storage.js";
 import { calculateReceipt, createEmptyDraft, createEmptyItem, createUuid } from "../shared/receipt.js";
 import { applyCurrencyPreference, confirmCurrency } from "../shared/currency.js";
 import { setTaxTreatment, updateReceiptItem } from "../shared/receipt-edit.js";
 import { parseNativeBackup } from "../shared/native-backup.js";
 import { receiptValidationCases, taxBackupCases, taxFixture, validationDraft } from "./receipt-validation-cases.js";
 
-type TestRow = {
-  id: string;
-  client_mutation_id: string;
-  status: string;
-  scanned_at: string;
-  confirmed_at: string | null;
-  draft_json: string;
-  attachment_json: string | null;
-  image_sha256: string | null;
-  extraction_json: string | null;
-};
-
-const state = vi.hoisted(() => ({
-  db: null as DatabaseSync | null,
-  records: [] as TestRow[],
-  images: new Map<string, string>(),
-  failImageWrite: false,
-  unreadableImage: null as "permission" | "blob" | "empty" | null
-}));
-
-vi.mock("@capacitor-community/sqlite", async () => ({
-  CapacitorSQLite: {},
-  SQLiteConnection: class {
-    async createConnection() {
-      const { DatabaseSync } = await import("node:sqlite");
-      const db = new DatabaseSync(":memory:");
-      db.exec("PRAGMA foreign_keys = ON;");
-      state.db = db;
-      function refresh() { state.records = db.prepare("SELECT * FROM receipts").all() as TestRow[]; }
-      return {
-        open: async () => undefined,
-        execute: async (sql: string) => { db.exec(sql); },
-        query: async (sql: string, values: string[] = []) => {
-          return { values: db.prepare(sql).all(...values) };
-        },
-        run: async (sql: string, values: (string | number | null)[]) => {
-          const result = db.prepare(sql).run(...values);
-          refresh();
-          return { changes: { changes: Number(result.changes) } };
-        },
-        beginTransaction: async () => { db.exec("BEGIN IMMEDIATE"); },
-        commitTransaction: async () => { db.exec("COMMIT"); refresh(); },
-        rollbackTransaction: async () => { db.exec("ROLLBACK"); refresh(); }
-      };
-    }
-  }
-}));
-
-vi.mock("@capacitor/filesystem", () => ({
-  Directory: { Data: "DATA" },
-  Filesystem: {
-    readdir: async () => ({ files: [...state.images.keys()].map((path) => ({ name: path.split("/").at(-1) })) }),
-    deleteFile: async ({ path }: { path: string }) => { state.images.delete(path); },
-    stat: async ({ path }: { path: string }) => {
-      if (!state.images.has(path)) throw new Error("File not found");
-      return { size: state.images.get(path)!.length };
-    },
-    readFile: async ({ path }: { path: string }) => {
-      if (state.unreadableImage === "permission") throw new Error("Permission denied");
-      if (state.unreadableImage === "blob") return { data: new Blob(["image"]) };
-      if (state.unreadableImage === "empty") return { data: "" };
-      const data = state.images.get(path);
-      if (!data) throw new Error("File not found");
-      return { data };
-    },
-    writeFile: async ({ path, data }: { path: string; data: string }) => {
-      if (state.failImageWrite) throw new Error("Disk full");
-      state.images.set(path, data);
-    }
-  }
-}));
-
 import * as nativeApi from "../src/native/api.js";
-
-beforeEach(() => {
-  state.db?.exec("DELETE FROM receipt_audit_events; DELETE FROM receipt_mutations; DELETE FROM receipts;");
-  state.records.length = 0;
-  state.images.clear();
-  state.unreadableImage = null;
-});
 
 describe("phone-local receipt adapter", () => {
   it.each(receiptValidationCases)("preserves create/update validation for $name", async ({ change, state: expectedState, error }) => {
@@ -462,6 +383,18 @@ describe("phone-local receipt adapter", () => {
     await expect(nativeApi.saveReceipt({ ...input, clientMutationId: createUuid(), draft: loaded })).rejects.toThrow("Währung");
     await expect(nativeApi.saveReceipt({ ...input, clientMutationId: createUuid(), draft: confirmCurrency(loaded, "EUR") })).resolves.toHaveProperty("id");
   });
+  it("rejects missing evidence before insert but allows replay after evidence was consumed", async () => {
+    const imported = await nativeApi.importChatGptReceipt('{"merchantName":"Original","currency":"EUR"}', null);
+    const input = { clientMutationId: createUuid(), status: "draft" as const, draft: imported.draft,
+      attachment: null, extractionId: imported.extraction.id };
+    await expect(nativeApi.saveReceipt({ ...input, extractionId: createUuid() })).rejects.toThrow("Auswertung fehlt");
+    expect(state.records).toHaveLength(0);
+    const saved = await nativeApi.saveReceipt(input);
+    expect((await nativeApi.saveReceipt(input)).id).toBe(saved.id);
+    expect(state.records).toHaveLength(1);
+    expect(JSON.parse(state.records[0].extraction_json!).rawResult.merchantName).toBe("Original");
+  });
+
   it("saves balanced receipts locally and makes retries idempotent", async () => {
     state.records.length = 0;
     await expect(nativeApi.loadConfig()).resolves.toMatchObject({ extractionMode: "manual" });

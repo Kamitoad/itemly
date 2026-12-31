@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { readScanResponse, scanFailureMessages } from "../shared/automatic-scan.js";
 import { createEmptyDraft, createUuid, type AttachmentToken, type ExtractionResponse, type ReceiptDraft } from "../shared/receipt.js";
 import { extractReceipt, importChatGptReceipt, loadConfig, prepareReceiptImage, type AppConfig } from "./api.js";
+import { discardExtraction, stageExtraction } from "./pending-extractions.js";
 import { selectNativeImage } from "./native/image-picker.js";
 
 export interface AnalysisClient {
@@ -51,6 +52,7 @@ export function useReceiptCapture(
   const [photo, setPhoto] = useState<Photo | null>(null);
   const [pending, setPending] = useState<Operation | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const stagedId = useRef<string | null>(null);
   const active = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -69,6 +71,8 @@ export function useReceiptCapture(
   }, [client]);
 
   useEffect(() => () => {
+    if (stagedId.current) discardExtraction(stagedId.current);
+    stagedId.current = null;
     if (photo?.previewUrl.startsWith("blob:")) URL.revokeObjectURL(photo.previewUrl);
   }, [photo]);
 
@@ -111,27 +115,40 @@ export function useReceiptCapture(
       setPhoto({ file, attachment, previewUrl: attachment?.imageUrl ?? URL.createObjectURL(file) });
     } catch (reason) {
       if (signal.aborted) return;
-      setPhoto(null);
+      // Keep the last usable photo until its replacement is ready.
       setError(reason instanceof Error ? reason.message : "Das Bonbild konnte nicht geladen werden.");
     } finally {
       finish(signal);
     }
   }
 
-  function review(result: ExtractionResponse, imported: boolean) {
+  function review(result: ExtractionResponse, imported: boolean, extractionId = result.extraction.id) {
     // Only the local adapter owns a prepared phone image. A web upload gets its token from Itemly.
     const attachment = photo?.attachment ?? result.attachment;
-    onReview({ draft: result.draft, attachment, extractionId: result.extraction.id, notice: reviewNotice(result, imported) });
+    onReview({ draft: result.draft, attachment, extractionId, notice: reviewNotice(result, imported) });
   }
 
   async function analyze() {
     if (!photo || !config || active.current) return;
     const signal = begin("analyze");
     try {
-      const result = config.extractionMode === "external" && client
-        ? readScanResponse(await client.analyze({ file: photo.file, scanId: createUuid(), signal }))
-        : await extractReceipt(photo.file, signal, config.recipient);
-      if (!signal.aborted) review(result, false);
+      if (config.extractionMode === "external" && client) {
+        const response = await client.analyze({ file: photo.file, scanId: createUuid(), signal });
+        if (signal.aborted) return;
+        const result = readScanResponse(response);
+        if (photo.attachment) {
+          // A service ID cannot reference pending evidence in the phone's local store.
+          const raw = response && typeof response === "object" && "rawResult" in response ? response.rawResult : null;
+          const { extraction } = result;
+          const evidence = extraction.status === "completed" ? raw ?? result.draft : null;
+          stagedId.current = stageExtraction(extraction, evidence);
+          return review(result, false, stagedId.current);
+        }
+        review(result, false);
+      } else {
+        const result = await extractReceipt(photo.file, signal, config.recipient);
+        if (!signal.aborted) review(result, false);
+      }
     } catch {
       if (!signal.aborted) setError("Die Auswertung ist fehlgeschlagen. Du kannst es erneut versuchen oder den Bon manuell erfassen.");
     } finally {
