@@ -2,7 +2,7 @@
 
 **Decision, 2026-12-25** — Keep the codebase, Git history and existing evidence. Reorganize planning and acceptance first. Refactor a component when a specific user workflow or verified defect warrants it.
 
-**Current focus** — Verify the [Phase B](#phase-b--prove-the-workflow-offline) offline scan in [#42](https://github.com/Kamitoad/itemly/issues/42) and the review interactions in [#47](https://github.com/Kamitoad/itemly/issues/47). Phase A passed its code and web checks. The [handoff](#handoff) lists outstanding device checks.
+**Current focus** — Review the [Phase B](#phase-b--prove-the-workflow-offline) interaction evidence in [#47](https://github.com/Kamitoad/itemly/issues/47) after the offline scan passed in [#42](https://github.com/Kamitoad/itemly/issues/42). The [handoff](#handoff) lists outstanding device checks.
 
 ## 1. Set the product boundary
 
@@ -75,13 +75,13 @@ Use the [workflow](../WORKFLOW.md), [issue template](../.github/ISSUE_TEMPLATE/w
 
 ## Handoff
 
-- **Phase A progress.** [PR #49](https://github.com/Kamitoad/itemly/pull/49) establishes the workflow. [PR #57](https://github.com/Kamitoad/itemly/pull/57) implements [#50](https://github.com/Kamitoad/itemly/issues/50) at [9fa9c0d](https://github.com/Kamitoad/itemly/commit/9fa9c0d691fe198d7bf995f59f8d57ddf07417c6). Reuse its rendered regressions and browser evidence. Physical Android Back and picker checks remain with [#31](https://github.com/Kamitoad/itemly/issues/31) and [#47](https://github.com/Kamitoad/itemly/issues/47).
+- **Phase A progress.** [PR #49](https://github.com/Kamitoad/itemly/pull/49) establishes the workflow. [PR #57](https://github.com/Kamitoad/itemly/pull/57) implements [#50](https://github.com/Kamitoad/itemly/issues/50) at [9fa9c0d](https://github.com/Kamitoad/itemly/commit/9fa9c0d691fe198d7bf995f59f8d57ddf07417c6). Reuse its rendered regressions and browser evidence. Track physical Android Back in [#31](https://github.com/Kamitoad/itemly/issues/31) and picker checks in the [device checklist](ANDROID.md#real-device-acceptance-checklist).
 - **Receipt evidence.** [PR #58](https://github.com/Kamitoad/itemly/pull/58) completed [#51](https://github.com/Kamitoad/itemly/issues/51). The warning summary limit is separate in [#60](https://github.com/Kamitoad/itemly/issues/60).
 - **Arithmetic.** [PR #61](https://github.com/Kamitoad/itemly/pull/61) completed [#52](https://github.com/Kamitoad/itemly/issues/52). Keep the [amount rules](ARCHITECTURE.md#reconcile-printed-amounts-52) and exact-quantity fixtures in the automatic import checks.
 - **Automatic validation.** [PR #62](https://github.com/Kamitoad/itemly/pull/62) merged at [70629b8](https://github.com/Kamitoad/itemly/commit/70629b846514f435a76b673ea2ed6a980d3d5aeb). [#53 passed V1–V4](https://github.com/Kamitoad/itemly/issues/53#issuecomment-8174424437) with synthetic data. Android capture remains manual. Extreme-value arithmetic stays in [#63](https://github.com/Kamitoad/itemly/issues/63).
 - **Correction review.** [PR #38](https://github.com/Kamitoad/itemly/pull/38) merged at [43e6e86](https://github.com/Kamitoad/itemly/commit/43e6e86c46438a4a525c8394f726176cc8a5bb0d). Reuse the [draft and same-ID confirmation cases](https://github.com/Kamitoad/itemly/issues/24) in #42 and #47. Keep #24 open for Samsung touch, keyboard, Back and restart checks. Monitor the [one-off UI test timeout](https://github.com/Kamitoad/itemly/issues/27#issuecomment-8234533415) in #27.
-- **Phase B.** [#54 passed F1–F5](https://github.com/Kamitoad/itemly/issues/54#issuecomment-8240486208) in [PR #66](https://github.com/Kamitoad/itemly/pull/66). Use the [offline scan checks](TESTING.md#offline-receipt-scan-42) for #42 and the scan portion of #47. Use #67 for pre-existing in-memory cleanup after discard.
-- **Next for the maintainer.** Verify the remaining #47 interactions and bring the measured offline results to #55. Phase C still requires an owner decision and separate approval for live use.
+- **Phase B.** [#54 passed F1–F5](https://github.com/Kamitoad/itemly/issues/54#issuecomment-8240486208) in [PR #66](https://github.com/Kamitoad/itemly/pull/66). [#42 passed A1–A6](https://github.com/Kamitoad/itemly/issues/42#issuecomment-8264411201) in [PR #68](https://github.com/Kamitoad/itemly/pull/68). The [#47 replay](TESTING.md#receipt-review-interactions-47) separates browser focus and keyboard checks from native-adapter storage evidence. Use #67 for pre-existing in-memory cleanup after discard.
+- **Next for the maintainer.** Review #47 against T1–T5. After acceptance, bring the measured offline results to #55. Phase C still requires an owner decision and separate approval for live use.
 - **Separate work.** [README PR #40](https://github.com/Kamitoad/itemly/pull/40) remains independent. The historical package at 538b70e excludes #38. No new installation or recovery has been verified.
 
 At each handoff refresh live issues, PRs and comments. Record decisions, evidence gaps and next owner here. Keep detailed test results in the relevant issue or PR.
