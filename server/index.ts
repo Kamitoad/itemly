@@ -62,6 +62,7 @@ app.get("/api/config", (_request, response) => {
   response.json({
     extractionMode: extractor.provider === "manual" ? "manual" : "external",
     provider: extractor.provider,
+    recipient: extractor.recipient,
     model: extractor.model,
     disclosure: extractor.provider === "manual"
       ? "Kein KI-Dienst ist konfiguriert. Das Bild bleibt auf diesem Server; die Daten werden manuell eingetragen."
@@ -72,6 +73,10 @@ app.get("/api/config", (_request, response) => {
 app.post("/api/extractions", upload.single("receipt"), async (request, response, next) => {
   try {
     if (!request.file) return response.status(400).json({ error: "Bitte ein Bonbild auswählen." });
+    // A page loaded in manual mode or for a different host cannot authorize this destination.
+    if (extractor.provider !== "manual" && (!extractor.recipient || request.body.recipient !== extractor.recipient)) {
+      return response.status(409).json({ error: "Das Analyseziel hat sich geändert. Bitte lade die Seite neu." });
+    }
     const { attachment, duplicateReceiptId } = storeReceiptImage(request.file);
     const extractionId = crypto.randomUUID();
 

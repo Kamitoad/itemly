@@ -19,6 +19,16 @@ The rendered tests cover item and receipt-level money fields, the `1,29 → 1,32
 
 DOM simulation does not verify CSS layout, touch input, a mobile keyboard, Android plugin behavior, or real-device backup/update safety. Keep those checks separate.
 
+## Capture to review — issue #54
+
+Run `pnpm exec vitest run tests/receipt-capture.test.tsx tests/native-capture.test.tsx tests/native-api.test.ts tests/extraction.test.ts tests/scan-json.test.ts` for focused coverage.
+
+- F1–F2. Use a deferred client under Strict Mode. Check disclosure, missing configuration, decline, reconnect, rapid taps and cancellation. Settle the previous attempt both ways during a retry. Cancel a replacement or fail the picker or private copy. Reopen after manual save and compare the original image bytes. Edit the merchant, continue, go back and verify the correction before saving.
+- F3–F4. Reject invalid responses. Verify that the prepared phone image and extraction reference reach explicit save without adopting a service receipt ID. In `tests/native-capture.test.tsx`, use the real native adapter over in-memory SQLite and simulated device plugins. Correct a merchant, save, reopen and compare the corrected draft with the original evidence in the backup. Check pasted JSON as a control. Verify that an unknown extraction ID cannot silently lose evidence and a repeated save still returns the same receipt. Run the full suite for persistence and backup regressions.
+- F5. Hold import A open, replace its image and JSON in the same form, and start B once. Settle A while B is pending. B stays locked with its own inputs and opens review only when B finishes. Check zero receipt writes before explicit save.
+
+Use synthetic images and a local stub for browser checks. Physical Android Back and the full offline photo-to-save fixture remain separate checks under #31 and #42.
+
 ## Maintenance verification — October 8, 2026
 
 ### Starting state

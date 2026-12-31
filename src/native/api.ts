@@ -17,6 +17,7 @@ import {
   type ReceiptMutationRequest
 } from "../../shared/receipt.js";
 import { parsePastedReceiptJson } from "../../shared/receipt-import.js";
+import { discardExtraction, extractionForSave, stageExtraction } from "../pending-extractions.js";
 import { groupHistoryEntries } from "../history.js";
 import type { AppConfig, HistoryEntry, StoredReceipt } from "../../shared/receipt-api.js";
 import initialMigration from "./migrations/001_initial.sql?raw";
@@ -48,7 +49,6 @@ const mimeExtensions: Record<string, string> = {
   "image/heif": "heif"
 };
 const preparedImages = new WeakMap<File, AttachmentToken>();
-const pendingExtractions = new Map<string, unknown>();
 let connectionPromise: Promise<SQLiteDBConnection> | null = null;
 
 async function database(): Promise<SQLiteDBConnection> {
@@ -185,8 +185,7 @@ async function existingDuplicate(sha256: string | undefined): Promise<string | n
 }
 
 function extraction(provider: string, rawResult: unknown): ExtractionResponse["extraction"] {
-  const id = createUuid();
-  pendingExtractions.set(id, { provider, rawResult, extractedAt: new Date().toISOString() });
+  const id = stageExtraction({ provider }, rawResult);
   return {
     id,
     provider,
@@ -311,11 +310,11 @@ async function saveNewReceipt(input: SaveReceiptRequest): Promise<{ id: string; 
     JSON.stringify(request.draft),
     attachment ? JSON.stringify({ ...attachment, imageUrl: "" }) : null,
     attachment?.sha256 ?? null,
-    request.extractionId ? JSON.stringify(pendingExtractions.get(request.extractionId) ?? null) : null
+    request.extractionId ? extractionForSave(request.extractionId) : null
   ]);
   const saved = await rows<ReceiptRow>("SELECT * FROM receipts WHERE client_mutation_id = ? LIMIT 1;", [request.clientMutationId]);
   if (!saved[0]) throw new Error("Der Bon konnte nicht gespeichert werden.");
-  if (request.extractionId) pendingExtractions.delete(request.extractionId);
+  if (request.extractionId) discardExtraction(request.extractionId);
   return { id: saved[0].id, receipt: await mapReceipt(saved[0]) };
 }
 
