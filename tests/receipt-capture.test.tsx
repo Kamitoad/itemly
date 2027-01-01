@@ -310,7 +310,7 @@ describe("receipt capture ownership", () => {
     expect(api.extractReceipt).toHaveBeenCalledOnce();
   });
 
-  it("never updates saved B with late results from photo A", async () => {
+  it.each(["success", "failure"])("keeps saved B's edit after navigating away from scan A and receiving late %s", async outcome => {
     const b = saved(scan("b"));
     vi.mocked(api.loadHistory).mockResolvedValue({ receipts: [{
       id: b.id, merchantName: "Shop b", purchasedDate: null, purchasedTime: null, scannedAt: b.scannedAt,
@@ -325,9 +325,14 @@ describe("receipt capture ownership", () => {
     await click(/Shop b/);
     await click("Beleg bearbeiten");
     fireEvent.change(screen.getByLabelText("Händler"), { target: { value: "Edited B" } });
-    await act(async () => a.resolve(scan("a")));
+    await act(async () => {
+      if (outcome === "success") a.resolve(scan("a"));
+      else a.reject(new Error("Late scan failure"));
+    });
 
     expectNoWrite();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByDisplayValue("Edited B")).toBeTruthy();
     await click("Originalbon");
     expect.soft(screen.getByAltText("Originaler Kassenbon").getAttribute("src")).toBe("/images/b.jpg");
     await click("Als Entwurf");
@@ -366,12 +371,16 @@ describe("receipt capture ownership", () => {
     expect(screen.getByRole("heading", { name: "Manual" })).toBeTruthy();
   });
 
-  it("stays in history when the user leaves a pending scan without starting another receipt", async () => {
+  it.each(["success", "failure"])("stays in history after leaving a scan and receiving late %s", async outcome => {
     const click = start();
     const a = await pendingScan(click);
     await click("Einkäufe");
-    await act(async () => a.resolve(scan("a")));
+    await act(async () => {
+      if (outcome === "success") a.resolve(scan("a"));
+      else a.reject(new Error("Late scan failure"));
+    });
     expect(screen.getByRole("heading", { name: "Deine Bons" })).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText(/Scan abgeschlossen/)).toBeNull();
     expectNoWrite();
   });

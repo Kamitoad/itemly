@@ -43,6 +43,28 @@ Run `pnpm exec vitest run tests/offline-scan.test.tsx` from the repository root.
 
 The test-only client in `tests/offline-client.ts` scripts provider outputs and runs the shared #53 classifier. It simulates one budget period per instance and reserves one abstract unit before each attempt. These units do not represent prices. This demonstrates the #16 scenarios offline. Server authorization, durable limits and usage records belong to #44 and #56. Physical camera, restart and live accuracy remain separate device checks under #48.
 
+## Receipt review interactions (#47)
+
+Run the focused checks from the repository root. Repeat the same command to check isolation. CI includes these files in `pnpm check` and runs `pnpm build`.
+
+```sh
+pnpm exec vitest run tests/native-review.test.tsx tests/receipt-capture.test.tsx tests/offline-scan.test.tsx
+```
+
+- **T1–T2.** `native-review` drives the real review and history screens in jsdom with the native adapter and the same simulated plugins as #42. Compare the backup before and after cancelling an edit, then check the exact old and new drafts for a single update. The CAD case checks selection, blur, warning cancellation, draft reopen and balanced confirmation.
+- **T5.** `receipt-capture` controls pending replies and mocks the API. Resolve and reject after navigation, cancellation or switching to an edit. Check the active form, image, target ID and absence of premature writes. Reuse the configuration and double-tap cases and the [offline scan](#offline-receipt-scan-42) for attempt counts and native persistence.
+
+### Browser replay (T3–T4)
+
+Use a fresh browser profile at 360 × 800, a loopback-only server with an empty temporary `DATA_DIR`, no provider key and the production web build. Inspect the accessibility tree and check for horizontal overflow in review and the modal.
+
+1. Import `{"merchantName":"Testmarkt","currency":"CAD","totalMinor":129,"items":[{"rawName":"COFFEE RAW","lineTotalMinor":129}]}`. In “Positionssumme CAD”, delete the last two digits and type `32`. Check `1,2`, `1,`, `1,3`, `1,32` with the caret at the end. Tab away and check the value.
+2. Choose “Weiter” and “Einkauf speichern”. The modal “Beleg mit Prüfbedarf speichern?” focuses “Zurück zur Prüfung”. Tab to “Trotzdem als Entwurf speichern”. Escape must restore focus to the save button without writing. Return to review, then repeat with the dialog's return button. Both paths retain 1.32 against 1.29. Explicitly save a draft, reload, reopen and correct the line to 1.29. Confirm revision 2 of the same ID.
+3. Import `tests/fixtures/receipt-399.png` with just the TEE line from the T1 JSON. Add “Birnen” for 2.50 before saving. Reopen “Artikel Birnen bearbeiten”, rename to “Bio-Birnen” and confirm discard via “Bearbeitung abbrechen”. Expect “Birnen” at revision 1. Repeat and save for revision 2.
+4. Separately mount `App` with the test-only `offlineClient` as `analysisClient` and the #42 S5 response. Select `receipt-400.png` via file input. Check zero attempts before “Mit Testdienst analysieren”, one after approval, 4.00 printed versus 3.99 calculated and the same focus and Escape behavior. Keep this bundle outside production.
+
+Record browser results separately from CI and native-adapter simulations. Physical camera, soft keyboard, Android Back and restart require a device.
+
 ## Maintenance verification — October 8, 2026
 
 ### Starting state
