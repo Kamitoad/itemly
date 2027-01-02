@@ -19,6 +19,8 @@ Every request is a POST with a fixed Content-Length, no compression and an exact
 
 ## Evidence and limits
 
+For prepared JPEGs the service accepts a single baseline or progressive Huffman frame, optionally preceded by a thumbnail-free JFIF header. It checks segment boundaries and requires the image to end exactly at the first end-of-image marker. Extra application data, comments and concatenated images are rejected before dispatch. The decoder still checks the pixels. The provider receives the same signed bytes without re-encoding.
+
 | Check | Repeatable observation | Further evidence required |
 | --- | --- | --- |
 | R1–R2 | Invalid proof, disabled access and unauthorized routes leave both counters empty. Signed scans run through #53 with a fake provider, one active scan and at most one authorized retry. | #56 must implement durable identity binding, status, cost and crash recovery. |

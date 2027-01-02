@@ -25,13 +25,63 @@ function stillPng(bytes: Buffer) {
   return false;
 }
 
+// Prepared JPEG profile (ITU-T T.81, Annex B). A decoder can stop at the
+// first EOI even though the signed upload contains more bytes. Walk segment
+// boundaries without changing the image that was previewed and signed.
+function stillJpeg(bytes: Buffer) {
+  if (bytes.readUInt16BE(0) !== 0xffd8) return false;
+  let offset = 2;
+  let frame = false;
+  let scanning = false;
+  while (offset < bytes.length) {
+    if (scanning) {
+      offset = bytes.indexOf(0xff, offset);
+      if (offset < 0) return false;
+    }
+    if (bytes[offset++] !== 0xff) return false;
+    while (bytes[offset] === 0xff) offset++; // Marker fill bytes.
+    const marker = bytes[offset++];
+    // Escaped FF and restart markers belong to the compressed scan.
+    if (scanning && (marker === 0 || (marker >= 0xd0 && marker <= 0xd7))) continue;
+    if (marker === 0xd9) return scanning && offset === bytes.length;
+    scanning = false;
+
+    if (offset + 2 > bytes.length) return false;
+    const length = bytes.readUInt16BE(offset);
+    if (length < 2 || offset + length > bytes.length) return false;
+    switch (marker) {
+      case 0xe0: // Optional leading JFIF header without thumbnail.
+        if (offset !== 4 || length !== 16 || bytes.toString("latin1", offset + 2, offset + 7) !== "JFIF\0" ||
+            bytes.readUInt16BE(offset + 14) !== 0) return false;
+        break;
+      case 0xc0: // Baseline or progressive Huffman frame.
+      case 0xc2:
+        if (frame || length < 11 || length !== 8 + 3 * bytes[offset + 7]) return false;
+        frame = true;
+        break;
+      case 0xda: // A progressive image has multiple scans in one frame.
+        if (!frame || length < 8 || length !== 6 + 2 * bytes[offset + 2]) return false;
+        scanning = true;
+        break;
+      case 0xdd: // Restart interval.
+        if (length !== 4) return false;
+        break;
+      case 0xdb: // Quantization and Huffman tables are decoded by sharp.
+      case 0xc4:
+        break;
+      default: // No comments, other application segments or nested images.
+        return false;
+    }
+    offset += length;
+  }
+  return false;
+}
+
 export async function validateImage(bytes: Buffer, type: string) {
   const png = type === "image/png";
   if (bytes.length > maxBytes || bytes.length < 4) return false;
   // Reject other loaders before invoking native decoding.
-  if (png ? !stillPng(bytes)
-          : type !== "image/jpeg" || bytes.readUInt16BE(0) !== 0xffd8 ||
-            bytes.readUInt16BE(bytes.length - 2) !== 0xffd9) return false;
+  if (png ? !stillPng(bytes) : type !== "image/jpeg" || !stillJpeg(bytes)) return false;
 
   const decoder = sharp(bytes, { limitInputPixels: maxPixels, failOn: "warning" });
   try {

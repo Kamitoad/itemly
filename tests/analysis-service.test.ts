@@ -255,6 +255,50 @@ it("R7 rejects over-limit, mismatched, corrupt and tagged images before dispatch
   expect((await request(device, jpeg, 1, "image/jpeg")()).status).toBe(200);
 });
 
+function insertSegment(jpeg: Buffer, segment: Buffer) {
+  return Buffer.concat([jpeg.subarray(0, 2), segment, jpeg.subarray(2)]);
+}
+
+const rejectedJpegs: [string, (jpeg: Buffer, other: Buffer) => Buffer][] = [
+  ["a second JPEG", (jpeg, other) => Buffer.concat([jpeg, other])],
+  ["trailing data", jpeg => Buffer.concat([jpeg, Buffer.from("extra")])],
+  ["trailing data and a second end marker", jpeg => Buffer.concat([jpeg, Buffer.from("extra"), jpeg.subarray(-2)])],
+  ["no end marker", jpeg => jpeg.subarray(0, -2)],
+  ["an embedded application payload", (jpeg, other) => insertSegment(jpeg, Buffer.concat([
+    Buffer.from([0xff, 0xef, (other.length + 2) >> 8, (other.length + 2) & 255]), other
+  ]))],
+  ["a JFIF thumbnail", jpeg => insertSegment(jpeg, Buffer.from("ffe000134a46494600010100000100010101ffffff", "hex"))],
+  ["a malformed segment", jpeg => insertSegment(jpeg, Buffer.from([0xff, 0xdb, 0xff, 0xff]))]
+];
+
+it.each(rejectedJpegs)("R7 rejects JPEG with %s before charging", async (_, makeImage) => {
+  const device = await paired();
+  const image = makeImage(await fixture().jpeg().toBuffer(), await fixture(7, 2).jpeg().toBuffer());
+  const response = await request(device, image, 2, "image/jpeg")();
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({ error: "unavailable" });
+  unused();
+});
+
+it.each([false, true])("R7 sends exactly the approved JPEG bytes once (progressive=%s)", async progressive => {
+  const raw = { width: 63, height: 65, channels: 3 } as const;
+  const pixels = Buffer.from(Array.from({ length: raw.width * raw.height * raw.channels }, (_, i) => i * 47 % 251));
+  const encoded = await sharp(pixels, { raw }).jpeg({ progressive }).toBuffer();
+  // FF D9 inside a length-delimited JFIF density field is not an end marker.
+  const jpeg = insertSegment(encoded, Buffer.from("ffe000104a46494600010100ffd900010000", "hex"));
+  const device = await paired();
+  let received: string | undefined;
+  fake.mockImplementationOnce(async bytes => {
+    received = digest(bytes);
+    return valid;
+  });
+  const post = request(device, jpeg, 2, "image/jpeg");
+  expect((await post()).status).toBe(200);
+  expect(received).toBe(digest(jpeg));
+  expect(fake).toHaveBeenCalledOnce();
+  expect(fake.mock.calls[0][0]).toEqual(Buffer.alloc(jpeg.length));
+});
+
 it("R7 drops expired records independently from monthly totals and blocks expired signed replay", async () => {
   const post = request(await paired());
   expect((await post()).status).toBe(200);
