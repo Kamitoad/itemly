@@ -77,6 +77,17 @@ The review form marks the affected amount and the summary counts it once, even w
 
 A failure keeps the photo for manual entry and stores only a fixed failure code in the error list. Never interpret receipt text as a control signal. Eligibility grants no permission to send a photo. [#16](https://github.com/Kamitoad/itemly/issues/16) permits at most one further attempt after prior disclosure, authorization and budget checks. No retry runs here.
 
+## Private Android analysis (planned)
+
+[ADR 002](decisions/002-private-android-analysis.md) defines the Phase C boundary. The shipped Android adapter remains manual. The offline client in tests simulates a provider. Neither is a deployed analysis service.
+
+- **Before capture or configuration.** Resolve local-only mode before any remote configuration or usage request. Keep local capabilities distinct from the current manual/external configuration in `shared/receipt-api.ts`. A local model is optional. Manual entry, JSON import, review, local statistics and storage must remain usable without enrollment.
+- **At dispatch.** Extend the capture flow in `src/useReceiptCapture.ts` to persist the logical scan identity before sending. Bind the prepared copy to the selected method and consent. Recover by status only. The operation ID for late-result suppression and the mutation ID for saving serve different purposes.
+- **At the service.** Keep the scan API separate from `server/index.ts`, which persists uploads. Do not inherit the web extractor's timeout or acceptance of length-limited responses. Check provider completion before schema validation, and share the #53 review rules across methods. Enforce authorization, reservation and attempt limits outside the phone.
+- **At review.** Preserve the original and current edits until an explicit choice accepts a replacement proposal. Preserve the selected source and available analysis metadata through the existing single-save boundary. Reanalyzing a saved purchase requires a later design for versioning. Existing in-memory discard cleanup belongs to [#67](https://github.com/Kamitoad/itemly/issues/67).
+
+See [Phase C acceptance](TESTING.md#phase-c-acceptance) for failure cases and evidence required before a trial.
+
 ## Domain rules
 
 - Store money as integer minor units.

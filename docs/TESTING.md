@@ -65,6 +65,22 @@ Use a fresh browser profile at 360 × 800, a loopback-only server with an empty 
 
 Record browser results separately from CI and native-adapter simulations. Physical camera, soft keyboard, Android Back and restart require a device.
 
+## Phase C acceptance
+
+Planned checks for [ADR 002](decisions/002-private-android-analysis.md). No runtime result is claimed here. Reuse #16 S1–S8 and the #42/#47 fixtures with synthetic images, a controllable clock, fake billing and a fake provider. Record build, target, logical scans, provider attempts, reservations, settlements and purchase writes independently.
+
+| Owner | Counterexample and expected evidence |
+| --- | --- |
+| #44 R1–R6 | Race two redemptions of one code and two attempts to claim the third slot. Only one succeeds per race. Reject expired, exhausted and replayed credentials. Revoke between attempts and show zero further calls. Verify admin isolation, Keystore and backup exclusions on an identified device. |
+| #44 R3/R5/R7 | Try a mislabeled or oversized image, excessive decoded pixels and a disconnect. Check memory cleanup and inspect sanitized logs, traces, backups and denied routes. Simulate expired records still present after TTL. Test early rejection and emergency shutdown independently of billing alerts. |
+| #56 B1–B7 | Race two devices with 10,000 micro-USD left. Permit one reservation. Replay a transaction, interrupt before/after dispatch, restart, lose the response and replay after expiry. No duplicate dispatch or settlement. Keep uncertain costs reserved. Repeat across UTC midnight at month end. Reject missing prices, unbounded image tokens even below 5 MiB, and any bound above 10,000. |
+| #56 B3/B8 | Complete invalid JSON then valid content permits two attempts. Truncation, refusal, timeout or cancellation permits no retry. Revoke or disconnect before retry. Check 30/60-second deadlines and late results. Verify the ADR worked examples, warning thresholds and reduced budget across devices. |
+| #48 L1/L5/L6 | Inspect the exact preview, recipients, price and retry disclosure. Decline or change the image after consent. Expect no upload under that consent. Verify orientation, crop, metadata removal, unchanged original and temporary copy cleanup including restart. |
+| #48 L3–L5/L7–L8 | Start in local-only mode with a paired device and pending scan. Expect zero service requests, including configuration and usage. Simulate a local alternative. Switch during a delayed response, reject a replacement, then accept one explicitly. Keep edits until acceptance and reopen one purchase with its selected evidence. After interruption, look up status only when allowed. Check German progress, cancellation and usage display. |
+| #48 L2–L4 | Only after separate approval, record sanitized accuracy, corrections, timing, cost, restart and offline recovery on the specified Samsung with the PC off. A mock cannot pass live acceptance. |
+
+[#41](https://github.com/Kamitoad/itemly/issues/41) is independent. Compare the same 10–20 approved local examples on a mid-range device (prefer Galaxy A52s) and, when available, a separate Pixel 11 target. Compare OCR plus rules, a compact vision model and, where supported, direct Nano and OCR plus Nano. Check actual model availability, download needs, offline operation, memory, latency, cancellations, accuracy and correction effort. Guard [ML Kit Prompt API requirements](https://developers.google.com/ml-kit/genai/prompt/android/get-started) without raising Itemly's Android minimum for the experiment. Record unavailable paths explicitly. No cloud fallback.
+
 ## Maintenance verification — October 8, 2026
 
 ### Starting state
