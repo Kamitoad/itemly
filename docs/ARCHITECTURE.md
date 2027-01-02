@@ -77,7 +77,9 @@ The review form marks the affected amount and the summary counts it once, even w
 
 A failure keeps the photo for manual entry and stores only a fixed failure code in the error list. Never interpret receipt text as a control signal. Eligibility grants no permission to send a photo. [#16](https://github.com/Kamitoad/itemly/issues/16) permits at most one further attempt after prior disclosure, authorization and budget checks. No retry runs here.
 
-## Private Android analysis (planned)
+## Private Android analysis
+
+The [isolated simulation](ANALYSIS-SERVICE.md) exercises enrollment and signed HTTP requests with a fake provider. It binds to loopback only. The native Keystore helper has no WebView bridge. Live operation and phone integration remain pending.
 
 [ADR 002](decisions/002-private-android-analysis.md) defines the Phase C boundary. The shipped Android adapter remains manual. The offline client in tests simulates a provider. Neither is a deployed analysis service.
 

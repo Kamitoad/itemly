@@ -67,6 +67,8 @@ Record browser results separately from CI and native-adapter simulations. Physic
 
 ## Phase C acceptance
 
+Run [the restricted service checks](ANALYSIS-SERVICE.md) for #44. Keep hosted simulation, native compilation, device execution and effective cloud permissions separate.
+
 Planned checks for [ADR 002](decisions/002-private-android-analysis.md). No runtime result is claimed here. Reuse #16 S1–S8 and the #42/#47 fixtures with synthetic images, a controllable clock, fake billing and a fake provider. Record build, target, logical scans, provider attempts, reservations, settlements and purchase writes independently.
 
 | Owner | Counterexample and expected evidence |
